@@ -1,6 +1,9 @@
-# ==== Example Dependencies ====
+# ==== Dependencies ====
 
 include(FetchContent)
+
+set(FASTGLTF_ENABLE_TESTS OFF)
+set(FASTGLTF_ENABLE_EXAMPLES OFF)
 
 FetchContent_Declare(imgui
 		GIT_REPOSITORY https://github.com/ocornut/imgui.git
@@ -18,7 +21,28 @@ FetchContent_Declare(glm
 		EXCLUDE_FROM_ALL
 )
 
-FetchContent_MakeAvailable(imgui glm)
+FetchContent_Declare(fastgltf
+		GIT_REPOSITORY https://github.com/spnda/fastgltf.git
+		GIT_TAG v0.9.1
+		GIT_SHALLOW TRUE
+		SYSTEM
+		EXCLUDE_FROM_ALL
+)
+
+FetchContent_Declare(stb
+		GIT_REPOSITORY https://github.com/nothings/stb.git
+		GIT_TAG master
+		GIT_SHALLOW TRUE
+		SYSTEM
+		EXCLUDE_FROM_ALL
+)
+
+FetchContent_MakeAvailable(imgui glm fastgltf stb)
+
+# ==== stb_image ====
+
+add_library(stb_image INTERFACE)
+target_include_directories(stb_image SYSTEM INTERFACE "${stb_SOURCE_DIR}")
 
 # ==== ImGui ====
 
@@ -43,8 +67,7 @@ add_library(SlateApp STATIC
 
 target_include_directories(SlateApp PUBLIC "${CMAKE_CURRENT_SOURCE_DIR}")
 
-target_link_libraries(SlateApp
-		PUBLIC
+target_link_libraries(SlateApp PUBLIC
 		Slate::Slate
 		SDL3::SDL3
 		SlateImGui
@@ -81,13 +104,20 @@ endfunction()
 
 function(slate_add_example name)
 	add_executable(${name} "${name}.cpp")
-	target_link_libraries(${name} PRIVATE SlateApp glm::glm)
+
+	target_link_libraries(${name} PRIVATE
+			SlateApp
+			glm::glm
+			fastgltf::fastgltf
+			stb_image
+	)
+
+	target_compile_definitions(${name} PRIVATE GLM_FORCE_DEPTH_ZERO_TO_ONE)
+
 	set_target_properties(${name} PROPERTIES FOLDER "Examples")
+
 	slate_copy_runtime_files(${name})
 endfunction()
 
 # Add examples here as the library develops.
-# slate_add_example(001_ClearScreen)
 slate_add_example(000_Window)
-slate_add_example(001_HelloTriangle)
-slate_add_example(002_Cube)
