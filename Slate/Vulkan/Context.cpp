@@ -10,14 +10,199 @@
 
 #include <SDL3/SDL_Vulkan.h>
 
+#include <vector>
+
 namespace Slate
 {
-	VulkanContext::VulkanContext(SDL_Window* window)
-		: m_Window(window)
+	static VKAPI_ATTR VkBool32 VKAPI_CALL DebugCallback(
+		VkDebugUtilsMessageSeverityFlagBitsEXT messageSeverity,
+		[[maybe_unused]] VkDebugUtilsMessageTypeFlagsEXT messageTypes,
+		const VkDebugUtilsMessengerCallbackDataEXT* pCallbackData,
+		[[maybe_unused]] void* pUserData)
 	{
+		if (messageSeverity >= VK_DEBUG_UTILS_MESSAGE_SEVERITY_WARNING_BIT_EXT)
+		{
+			std::println("Validation Layer: {}", pCallbackData->pMessage);
+		}
+
+		return VK_FALSE;
+	}
+
+	VulkanContext::VulkanContext(SDL_Window* window, const ContextConfig& config)
+		: m_Window(window), m_Config(config)
+	{
+		if (!m_Window)
+			return;
+
+		auto getInstanceProc = reinterpret_cast<PFN_vkGetInstanceProcAddr>(SDL_Vulkan_GetVkGetInstanceProcAddr());
+
+		if (!getInstanceProc)
+		{
+			std::println(stderr, "Failed to retrieve Vulkan loader: {}", SDL_GetError());
+			return;
+		}
+
+		volkInitializeCustom(getInstanceProc);
+
+		CreateInstance();
+		CreateSurface();
 	}
 
 	VulkanContext::~VulkanContext()
 	{
+		if (m_Surface != VK_NULL_HANDLE)
+			SDL_Vulkan_DestroySurface(m_Instance, m_Surface, nullptr);
+
+		if (m_DebugMessenger != VK_NULL_HANDLE)
+			vkDestroyDebugUtilsMessengerEXT(m_Instance, m_DebugMessenger, nullptr);
+
+		if (m_Instance != VK_NULL_HANDLE)
+			vkDestroyInstance(m_Instance, nullptr);
+
+		volkFinalize();
+	}
+
+	void VulkanContext::CreateInstance()
+	{
+		uint32_t sdlExtensionCount = 0;
+		const char* const* sdlExtensions = SDL_Vulkan_GetInstanceExtensions(&sdlExtensionCount);
+
+		if (!sdlExtensions)
+		{
+			std::println(stderr, "Failed to retrieve Vulkan extensions: {}", SDL_GetError());
+			return;
+		}
+
+		std::vector<const char*> requestedExtensions(sdlExtensions, sdlExtensions + sdlExtensionCount);
+		std::vector<const char*> requestedLayers;
+
+		if (m_Config.EnableValidation)
+		{
+			requestedExtensions.push_back(VK_EXT_DEBUG_UTILS_EXTENSION_NAME);
+			requestedExtensions.push_back(VK_EXT_LAYER_SETTINGS_EXTENSION_NAME);
+			requestedLayers.push_back("VK_LAYER_KHRONOS_validation");
+		}
+
+		const VkApplicationInfo appInfo
+		{
+			.sType = VK_STRUCTURE_TYPE_APPLICATION_INFO,
+			.pApplicationName = "Slate",
+			.pEngineName = "Slate",
+			.apiVersion = m_Config.ApiVersion == VulkanVersion::Version_1_4 ? VK_API_VERSION_1_4 : VK_API_VERSION_1_3
+		};
+
+		const VkBool32 gpuEnableValidation = m_Config.EnableGpuValidation ? VK_TRUE : VK_FALSE;
+		const VkBool32 syncEnableValidation = m_Config.EnableSyncValidation ? VK_TRUE : VK_FALSE;
+
+		const VkLayerSettingEXT settings[]
+		{
+			{
+				.pLayerName = "VK_LAYER_KHRONOS_validation",
+				.pSettingName = "gpuav_enable",
+				.type = VK_LAYER_SETTING_TYPE_BOOL32_EXT,
+				.valueCount = 1,
+				.pValues = &gpuEnableValidation
+			},
+			{
+				.pLayerName = "VK_LAYER_KHRONOS_validation",
+				.pSettingName = "validate_sync",
+				.type = VK_LAYER_SETTING_TYPE_BOOL32_EXT,
+				.valueCount = 1,
+				.pValues = &syncEnableValidation
+			}
+		};
+
+		const VkLayerSettingsCreateInfoEXT settingsInfo
+		{
+			.sType = VK_STRUCTURE_TYPE_LAYER_SETTINGS_CREATE_INFO_EXT,
+			.settingCount = static_cast<uint32_t>(std::size(settings)),
+			.pSettings = settings
+		};
+
+		const VkInstanceCreateInfo instanceInfo
+		{
+			.sType = VK_STRUCTURE_TYPE_INSTANCE_CREATE_INFO,
+			.pNext = m_Config.EnableValidation ? &settingsInfo : nullptr,
+			.pApplicationInfo = &appInfo,
+			.enabledLayerCount = static_cast<uint32_t>(requestedLayers.size()),
+			.ppEnabledLayerNames = requestedLayers.data(),
+			.enabledExtensionCount = static_cast<uint32_t>(requestedExtensions.size()),
+			.ppEnabledExtensionNames = requestedExtensions.data(),
+		};
+
+		VK_CHECK(vkCreateInstance(&instanceInfo, nullptr, &m_Instance));
+
+		volkLoadInstance(m_Instance);
+
+		if (m_Config.EnableValidation)
+		{
+			const VkDebugUtilsMessengerCreateInfoEXT debugInfo
+			{
+				.sType = VK_STRUCTURE_TYPE_DEBUG_UTILS_MESSENGER_CREATE_INFO_EXT,
+				.messageSeverity = VK_DEBUG_UTILS_MESSAGE_SEVERITY_WARNING_BIT_EXT | VK_DEBUG_UTILS_MESSAGE_SEVERITY_ERROR_BIT_EXT,
+				.messageType = VK_DEBUG_UTILS_MESSAGE_TYPE_GENERAL_BIT_EXT | VK_DEBUG_UTILS_MESSAGE_TYPE_PERFORMANCE_BIT_EXT | VK_DEBUG_UTILS_MESSAGE_TYPE_VALIDATION_BIT_EXT,
+				.pfnUserCallback = &DebugCallback
+			};
+
+			VK_CHECK(vkCreateDebugUtilsMessengerEXT(m_Instance, &debugInfo, nullptr, &m_DebugMessenger));
+		}
+	}
+
+	void VulkanContext::CreateSurface()
+	{
+		if (!SDL_Vulkan_CreateSurface(m_Window, m_Instance, nullptr, &m_Surface))
+		{
+			std::println(stderr, "Failed to create Vulkan surface: {}", SDL_GetError());
+		}
+	}
+
+	void VulkanContext::SelectPhysicalDevice()
+	{
+		uint32_t deviceCount = 0;
+		VK_CHECK(vkEnumeratePhysicalDevices(m_Instance, &deviceCount, nullptr));
+		std::vector<VkPhysicalDevice> devices(deviceCount);
+		VK_CHECK(vkEnumeratePhysicalDevices(m_Instance, &deviceCount, devices.data()));
+
+		VkPhysicalDevice selectedDevice = nullptr;
+		if (deviceCount)
+		{
+			selectedDevice = devices[0];
+
+			for (auto &device : devices)
+			{
+				VkPhysicalDeviceProperties properties{};
+				vkGetPhysicalDeviceProperties(device, &properties);
+				if (properties.deviceType == VK_PHYSICAL_DEVICE_TYPE_DISCRETE_GPU)
+				{
+					selectedDevice = device;
+					break;
+				}
+			}
+		}
+
+		m_PhysicalDevice = selectedDevice;
+	}
+
+	bool VulkanContext::FindGraphicsQueue()
+	{
+		uint32_t queueFamilyCount = 0;
+		vkGetPhysicalDeviceQueueFamilyProperties2(m_PhysicalDevice, &queueFamilyCount, nullptr);
+		std::vector<VkQueueFamilyProperties2> queueFamilies(queueFamilyCount, { .sType = VK_STRUCTURE_TYPE_QUEUE_FAMILY_PROPERTIES_2 });
+		vkGetPhysicalDeviceQueueFamilyProperties2(m_PhysicalDevice, &queueFamilyCount, queueFamilies.data());
+
+		for (uint32_t familyIndex = 0; familyIndex < queueFamilyCount; familyIndex++)
+		{
+			const auto &properties = queueFamilies[familyIndex];
+
+			const bool supportsPresent = SDL_Vulkan_GetPresentationSupport(m_Instance, m_PhysicalDevice, familyIndex);
+
+			if ((properties.queueFamilyProperties.queueFlags & VK_QUEUE_GRAPHICS_BIT) && supportsPresent)
+			{
+				m_DeviceQueues.GraphicsQueueFamilyIndex = familyIndex;
+				return true;
+			}
+		}
+
+		return false;
 	}
 }

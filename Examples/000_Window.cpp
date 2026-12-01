@@ -17,7 +17,15 @@ int main()
 
 	app.CenterWindow();
 
-	auto context = Slate::CreateContext(app.GetNativeWindow());
+	Slate::ContextConfig config
+	{
+		.ApiVersion = Slate::VulkanVersion::Version_1_4,
+		.EnableValidation = true,
+		.EnableGpuValidation = false,
+		.EnableSyncValidation = true
+	};
+
+	auto context = Slate::CreateContext(app.GetNativeWindow(), config);
 
 	if (!context)
 		return -1;

@@ -2,6 +2,7 @@
 
 #include <volk.h>
 #include <vulkan/vk_enum_string_helper.h>
+#include <vulkan/utility/vk_struct_helper.hpp>
 
 #include <cassert>
 #include <cstdlib>
@@ -24,3 +25,18 @@ namespace Slate
 
 #define VK_CHECK(expression) \
 	::Slate::CheckVkResult((expression))
+
+inline void SetDebugUtilsObjectName(VkDevice device, VkObjectType objectType, const std::string& name, const void* handle)
+{
+	static_assert(sizeof(void*) == sizeof(uint64_t), "Vulkan handles require 64-bit pointers");
+
+	if (!vkSetDebugUtilsObjectNameEXT)
+		return;
+
+	VkDebugUtilsObjectNameInfoEXT nameInfo = vku::InitStructHelper();
+	nameInfo.objectType = objectType;
+	nameInfo.objectHandle = reinterpret_cast<uint64_t>(handle);
+	nameInfo.pObjectName = name.c_str();
+
+	VK_CHECK(vkSetDebugUtilsObjectNameEXT(device, &nameInfo));
+}

@@ -1,14 +1,29 @@
 #include "Slate.hpp"
 
+#include "Vulkan/Context.hpp"
+
 #include <SDL3/SDL.h>
 
 namespace Slate
 {
-	std::unique_ptr<Context> CreateContext(SDL_Window* window)
+	std::unique_ptr<Context> CreateContext(SDL_Window* window, const ContextConfig& config)
 	{
 		if (!window)
 			return nullptr;
 
-		return nullptr;
+		if (!(SDL_GetWindowFlags(window) & SDL_WINDOW_VULKAN))
+		{
+			SDL_LogError(SDL_LOG_CATEGORY_APPLICATION, "Slate: the window must be created with SDL_WINDOW_VULKAN");
+			return nullptr;
+		}
+
+		auto context = std::make_unique<VulkanContext>(window, config);
+
+		context->SelectPhysicalDevice();
+
+		if (!context->FindGraphicsQueue())
+			return nullptr;
+
+		return context;
 	}
 }

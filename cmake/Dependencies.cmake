@@ -55,7 +55,7 @@ endif()
 set(SLATE_SLANG_VERSION "2026.23")
 
 if(NOT TARGET slang::slang)
-	if(NOT CMAKE_SYSTEM_PROCESSOR MATCHES "^(x86_64|amd64|x64)$")
+	if(NOT CMAKE_SYSTEM_PROCESSOR MATCHES "^(x86_64|amd64|AMD64|x64|X64)$")
 		message(FATAL_ERROR "Prebuilt Slang requires an x86-64 target")
 	endif()
 
