@@ -9,9 +9,7 @@ namespace Slate
 {
 	struct DeviceQueues
 	{
-		static constexpr uint32_t InvalidIndex = UINT32_MAX;
-
-		uint32_t GraphicsQueueFamilyIndex { InvalidIndex };
+		uint32_t GraphicsQueueFamilyIndex { UINT32_MAX };
 
 		VkQueue GraphicsQueue { VK_NULL_HANDLE };
 	};
@@ -24,6 +22,8 @@ namespace Slate
 
 		void SelectPhysicalDevice();
 		bool FindGraphicsQueue();
+		void CreateDevice();
+		void InitializeVMA();
 	private:
 		void CreateInstance();
 		void CreateSurface();
@@ -36,8 +36,10 @@ namespace Slate
 		VkSurfaceKHR m_Surface { VK_NULL_HANDLE };
 
 		VkPhysicalDevice m_PhysicalDevice { VK_NULL_HANDLE };
-		// VkDevice m_Device { VK_NULL_HANDLE };
+		VkDevice m_Device { VK_NULL_HANDLE };
 
-		DeviceQueues m_DeviceQueues { DeviceQueues::InvalidIndex };
+		DeviceQueues m_DeviceQueues { .GraphicsQueueFamilyIndex = UINT32_MAX };
+
+		VmaAllocator m_VmaAllocator { nullptr };
 	};
 }

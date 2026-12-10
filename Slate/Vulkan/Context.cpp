@@ -50,6 +50,12 @@ namespace Slate
 
 	VulkanContext::~VulkanContext()
 	{
+		if (m_VmaAllocator != VK_NULL_HANDLE)
+			vmaDestroyAllocator(m_VmaAllocator);
+
+		if (m_Device != VK_NULL_HANDLE)
+			vkDestroyDevice(m_Device, nullptr);
+
 		if (m_Surface != VK_NULL_HANDLE)
 			SDL_Vulkan_DestroySurface(m_Instance, m_Surface, nullptr);
 
@@ -204,5 +210,98 @@ namespace Slate
 		}
 
 		return false;
+	}
+
+	void VulkanContext::CreateDevice()
+	{
+		VkPhysicalDeviceVulkan14Features supportedFeatures14
+		{ .sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_VULKAN_1_4_FEATURES, .pNext = nullptr };
+		VkPhysicalDeviceVulkan13Features supportedFeatures13
+		{ .sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_VULKAN_1_3_FEATURES, .pNext = m_Config.ApiVersion == VulkanVersion::Version_1_4 ? &supportedFeatures14 : nullptr };
+		VkPhysicalDeviceVulkan12Features supportedFeatures12
+		{ .sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_VULKAN_1_2_FEATURES, .pNext = &supportedFeatures13 };
+		VkPhysicalDeviceFeatures2 supportedFeatures
+		{ .sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_FEATURES_2, .pNext = &supportedFeatures12 };
+		vkGetPhysicalDeviceFeatures2(m_PhysicalDevice, &supportedFeatures);
+
+		if (!supportedFeatures13.synchronization2 || !supportedFeatures13.dynamicRendering || !supportedFeatures12.timelineSemaphore)
+		{
+			std::println("Physical device doesn't meet feature requirements!");
+			return;
+		}
+
+		VkPhysicalDeviceVulkan14Features features14
+		{
+			.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_VULKAN_1_4_FEATURES,
+			.pNext = nullptr
+		};
+		VkPhysicalDeviceVulkan13Features features13
+		{
+			.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_VULKAN_1_3_FEATURES,
+			.pNext = m_Config.ApiVersion == VulkanVersion::Version_1_4 ? &supportedFeatures14 : nullptr,
+			.synchronization2 = VK_TRUE,
+			.dynamicRendering = VK_TRUE
+		};
+		VkPhysicalDeviceVulkan12Features features12
+		{
+			.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_VULKAN_1_2_FEATURES,
+			.pNext = &features13,
+			.timelineSemaphore = VK_TRUE
+		};
+		VkPhysicalDeviceFeatures2 features
+		{
+			.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_FEATURES_2,
+			.pNext = &features12,
+		};
+
+		const float queuePriority = 1.0f;
+		VkDeviceQueueCreateInfo graphicsQueueInfo
+		{
+			.sType = VK_STRUCTURE_TYPE_DEVICE_QUEUE_CREATE_INFO,
+			.queueFamilyIndex = m_DeviceQueues.GraphicsQueueFamilyIndex,
+			.queueCount = 1,
+			.pQueuePriorities = &queuePriority
+		};
+
+		const std::vector<const char*> deviceExtensions { VK_KHR_SWAPCHAIN_EXTENSION_NAME };
+
+		VkDeviceCreateInfo deviceInfo
+		{
+			.sType = VK_STRUCTURE_TYPE_DEVICE_CREATE_INFO,
+			.pNext = &features,
+			.queueCreateInfoCount = 1,
+			.pQueueCreateInfos = &graphicsQueueInfo,
+			.enabledExtensionCount = static_cast<uint32_t>(deviceExtensions.size()),
+			.ppEnabledExtensionNames = deviceExtensions.data(),
+			.pEnabledFeatures = nullptr // feature struct chain is in pNext
+		};
+
+		VK_CHECK(vkCreateDevice(m_PhysicalDevice, &deviceInfo, nullptr, &m_Device));
+
+		volkLoadDevice(m_Device);
+
+		vkGetDeviceQueue(m_Device, m_DeviceQueues.GraphicsQueueFamilyIndex, 0, &m_DeviceQueues.GraphicsQueue);
+		if (!m_DeviceQueues.GraphicsQueue)
+		{
+			std::println("Couldn't get the graphics queue!");
+		}
+	}
+
+	void VulkanContext::InitializeVMA()
+	{
+		VmaVulkanFunctions vmaFuncInfo{};
+		VmaAllocatorCreateInfo vmaAllocInfo
+		{
+			.flags = 0,
+			.physicalDevice = m_PhysicalDevice,
+			.device = m_Device,
+			.pVulkanFunctions = &vmaFuncInfo,
+			.instance = m_Instance,
+			.vulkanApiVersion = m_Config.ApiVersion == VulkanVersion::Version_1_4 ? VK_API_VERSION_1_4 : VK_API_VERSION_1_3
+		};
+
+		VK_CHECK(vmaImportVulkanFunctionsFromVolk(&vmaAllocInfo, &vmaFuncInfo));
+
+		VK_CHECK(vmaCreateAllocator(&vmaAllocInfo, &m_VmaAllocator));
 	}
 }

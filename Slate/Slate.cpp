@@ -24,6 +24,10 @@ namespace Slate
 		if (!context->FindGraphicsQueue())
 			return nullptr;
 
+		context->CreateDevice();
+
+		context->InitializeVMA();
+
 		return context;
 	}
 }
