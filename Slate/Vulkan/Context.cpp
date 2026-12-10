@@ -304,4 +304,167 @@ namespace Slate
 
 		VK_CHECK(vmaCreateAllocator(&vmaAllocInfo, &m_VmaAllocator));
 	}
+
+	bool ShaderCompiler::Compile(std::string_view shaderSource, const char* entryPointName, std::vector<uint8_t>* outSPIRV)
+	{
+		if (!outSPIRV || !entryPointName)
+			return false;
+
+		outSPIRV->clear();
+
+		if (!m_GlobalSession)
+		{
+			if (SLANG_FAILED(slang::createGlobalSession(m_GlobalSession.writeRef())))
+			{
+				std::println(stderr, "Failed to create Slang global session!");
+				return false;
+			}
+		}
+
+		const std::vector<slang::CompilerOptionEntry> compilerOptions {};
+
+		const slang::TargetDesc targetDesc
+		{
+			.format = SLANG_SPIRV,
+			.profile = m_GlobalSession->findProfile("spirv_1_6"),
+			.compilerOptionEntries = compilerOptions.data(),
+			.compilerOptionEntryCount = static_cast<uint32_t>(compilerOptions.size()),
+		};
+
+		const slang::SessionDesc sessionDesc
+		{
+			.targets = &targetDesc,
+			.targetCount = 1,
+		};
+
+		Slang::ComPtr<slang::ISession> session;
+		if (SLANG_FAILED(m_GlobalSession->createSession(sessionDesc, session.writeRef())))
+		{
+			std::println(stderr, "Failed to create Slang session!");
+			return false;
+		}
+
+		const std::string source(shaderSource);
+		Slang::ComPtr<slang::IModule> module;
+		{
+			Slang::ComPtr<slang::IBlob> diagnosticBlob;
+			module = session->loadModuleFromSourceString("", "", source.c_str(), diagnosticBlob.writeRef());
+			if (diagnosticBlob)
+			{
+				std::println("{}", static_cast<const char*>(diagnosticBlob->getBufferPointer()));
+			}
+			if (!module)
+			{
+				std::println(stderr, "Failed to load Slang shader module!");
+				return false;
+			}
+		}
+
+		Slang::ComPtr<slang::IEntryPoint> entryPoint;
+
+		if (SLANG_FAILED(module->findEntryPointByName(entryPointName, entryPoint.writeRef())))
+		{
+			std::println(stderr, "Entry point '{}' not found", entryPointName);
+			return false;
+		}
+
+		std::vector<slang::IComponentType*> componentTypes;
+		componentTypes.push_back(module);
+		componentTypes.push_back(entryPoint);
+
+		Slang::ComPtr<slang::IComponentType> composedProgram;
+		{
+			Slang::ComPtr<slang::IBlob> diagnosticBlob;
+			SlangResult result = session->createCompositeComponentType(
+				componentTypes.data(),
+				componentTypes.size(),
+				composedProgram.writeRef(),
+				diagnosticBlob.writeRef());
+			if (diagnosticBlob)
+			{
+				std::println(stderr, "{}", static_cast<const char*>(diagnosticBlob->getBufferPointer()));
+			}
+			if (SLANG_FAILED(result))
+			{
+				std::println(stderr, "Failed to compose Slang shader program!");
+				return false;
+			}
+		};
+
+		Slang::ComPtr<slang::IComponentType> linkedProgram;
+		{
+			Slang::ComPtr<slang::IBlob> diagnosticBlob;
+			SlangResult result = composedProgram->link(linkedProgram.writeRef(), diagnosticBlob.writeRef());
+			if (diagnosticBlob)
+			{
+				std::println(stderr, "{}", static_cast<const char*>(diagnosticBlob->getBufferPointer()));
+			}
+			if (SLANG_FAILED(result))
+			{
+				std::println(stderr, "Failed to link Slang program!");
+				return false;
+			}
+		}
+
+		Slang::ComPtr<slang::IBlob> spirvCode;
+		{
+			Slang::ComPtr<slang::IBlob> diagnosticBlob;
+			const int entryPointIndex { 0 };
+			const SlangResult result = linkedProgram->getEntryPointCode(entryPointIndex, 0, spirvCode.writeRef(), diagnosticBlob.writeRef());
+			if (diagnosticBlob)
+			{
+				std::println(stderr, "{}", static_cast<const char*>(diagnosticBlob->getBufferPointer()));
+			}
+			if (SLANG_FAILED(result) || !spirvCode)
+			{
+				std::println(stderr, "Failed to generate SPIR-V!");
+				return false;
+			}
+		}
+
+		const auto* ptr = static_cast<const uint8_t*>(spirvCode->getBufferPointer());
+		*outSPIRV = std::vector<uint8_t>(ptr, ptr + spirvCode->getBufferSize());
+
+		return true;
+	}
+
+	void VulkanContext::CreateShaderModule(const ShaderModuleSpecification& spec)
+	{
+		std::vector<uint8_t> spirv;
+
+		if (!m_ShaderCompiler.Compile(spec.Source, spec.EntryPointName, &spirv))
+		{
+			std::println(stderr, "Failed to compile shader '{}'", spec.EntryPointName);
+			return;
+		}
+
+		ShaderModule module = CreateShaderModuleFromSPIRV(spirv.data(), spirv.size());
+
+		if (!module.CreateInfo.pCode)
+		{
+			std::println(stderr, "Failed to create shader '{}'", spec.EntryPointName);
+			return;
+		}
+
+		m_ShaderModules.push_back(module);
+
+		std::println("Shader '{}' compiled successfully ({} bytes of SPIR-V)", spec.EntryPointName, spirv.size());
+	}
+
+	ShaderModule VulkanContext::CreateShaderModuleFromSPIRV(const void* spirv, size_t numBytes)
+	{
+		if (!spirv || !numBytes || numBytes % sizeof(uint32_t) != 0)
+			return {};
+
+		auto code = std::make_unique<uint32_t[]>(numBytes / sizeof(uint32_t));
+		std::memcpy(code.get(), spirv, numBytes);
+
+		ShaderModule module{};
+		module.CreateInfo.codeSize = numBytes;
+		module.CreateInfo.pCode = code.get();
+
+		m_ShaderCode.push_back(std::move(code));
+
+		return module;
+	}
 }
