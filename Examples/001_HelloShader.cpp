@@ -1,4 +1,3 @@
-
 #include "SlateApp.hpp"
 
 #include <Slate/Slate.hpp>

@@ -475,8 +475,6 @@ namespace Slate
 
 		m_ShaderModules.push_back(module);
 
-		std::println("Shader '{}' compiled successfully ({} bytes of SPIR-V)", spec.EntryPointName, spirv.size());
-
 		return static_cast<uint32_t>(m_ShaderModules.size() - 1);
 	}
 
@@ -501,7 +499,7 @@ namespace Slate
 	{
 		if (spec.VertexShader >= m_ShaderModules.size() || spec.FragmentShader >= m_ShaderModules.size())
 		{
-			std::println(stderr, "Invalid compute shader index!");
+			std::println(stderr, "Invalid graphics shader index!");
 			return;
 		}
 
@@ -638,8 +636,6 @@ namespace Slate
 
 		VK_CHECK(vkCreateGraphicsPipelines(m_Device, nullptr, 1, &GraphicsPipelineInfo, nullptr, &pipeline.Pipeline));
 
-		std::println("Graphics pipeline created!");
-
 		m_GraphicsPipelines.push_back(pipeline);
 	}
 
@@ -684,8 +680,6 @@ namespace Slate
 		};
 
 		VK_CHECK(vkCreateComputePipelines(m_Device, nullptr, 1, &computePipelineInfo, nullptr, &pipeline.Pipeline));
-
-		std::println("Compute pipeline created!");
 
 		m_ComputePipelines.push_back(pipeline);
 	}
