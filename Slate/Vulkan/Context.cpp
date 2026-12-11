@@ -56,6 +56,24 @@ namespace Slate
 		if (m_Device != VK_NULL_HANDLE)
 			vkDestroyDevice(m_Device, nullptr);
 
+		for (const GraphicsPipeline& pipeline : m_GraphicsPipelines)
+		{
+			if (pipeline.Pipeline != VK_NULL_HANDLE)
+				vkDestroyPipeline(m_Device, pipeline.Pipeline, nullptr);
+
+			if (pipeline.PipelineLayout != VK_NULL_HANDLE)
+				vkDestroyPipelineLayout(m_Device, pipeline.PipelineLayout, nullptr);
+		}
+
+		for (const ComputePipeline& pipeline : m_ComputePipelines)
+		{
+			if (pipeline.Pipeline != VK_NULL_HANDLE)
+				vkDestroyPipeline(m_Device, pipeline.Pipeline, nullptr);
+
+			if (pipeline.PipelineLayout != VK_NULL_HANDLE)
+				vkDestroyPipelineLayout(m_Device, pipeline.PipelineLayout, nullptr);
+		}
+
 		if (m_Surface != VK_NULL_HANDLE)
 			SDL_Vulkan_DestroySurface(m_Instance, m_Surface, nullptr);
 
@@ -224,7 +242,11 @@ namespace Slate
 		{ .sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_FEATURES_2, .pNext = &supportedFeatures12 };
 		vkGetPhysicalDeviceFeatures2(m_PhysicalDevice, &supportedFeatures);
 
-		if (!supportedFeatures13.synchronization2 || !supportedFeatures13.dynamicRendering || !supportedFeatures12.timelineSemaphore)
+		if (!supportedFeatures13.synchronization2 ||
+			!supportedFeatures13.dynamicRendering ||
+			!supportedFeatures12.timelineSemaphore ||
+			(m_Config.ApiVersion == VulkanVersion::Version_1_4 &&
+				!supportedFeatures14.maintenance5))
 		{
 			std::println("Physical device doesn't meet feature requirements!");
 			return;
@@ -233,12 +255,13 @@ namespace Slate
 		VkPhysicalDeviceVulkan14Features features14
 		{
 			.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_VULKAN_1_4_FEATURES,
-			.pNext = nullptr
+			.pNext = nullptr,
+			.maintenance5 = VK_TRUE,
 		};
 		VkPhysicalDeviceVulkan13Features features13
 		{
 			.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_VULKAN_1_3_FEATURES,
-			.pNext = m_Config.ApiVersion == VulkanVersion::Version_1_4 ? &supportedFeatures14 : nullptr,
+			.pNext = m_Config.ApiVersion == VulkanVersion::Version_1_4 ? &features14 : nullptr,
 			.synchronization2 = VK_TRUE,
 			.dynamicRendering = VK_TRUE
 		};
@@ -428,14 +451,14 @@ namespace Slate
 		return true;
 	}
 
-	void VulkanContext::CreateShaderModule(const ShaderModuleSpecification& spec)
+	uint32_t VulkanContext::CreateShaderModule(const ShaderModuleSpecification& spec)
 	{
 		std::vector<uint8_t> spirv;
 
 		if (!m_ShaderCompiler.Compile(spec.Source, spec.EntryPointName, &spirv))
 		{
 			std::println(stderr, "Failed to compile shader '{}'", spec.EntryPointName);
-			return;
+			return UINT32_MAX;
 		}
 
 		ShaderModule module = CreateShaderModuleFromSPIRV(spirv.data(), spirv.size());
@@ -443,12 +466,14 @@ namespace Slate
 		if (!module.CreateInfo.pCode)
 		{
 			std::println(stderr, "Failed to create shader '{}'", spec.EntryPointName);
-			return;
+			return UINT32_MAX;
 		}
 
 		m_ShaderModules.push_back(module);
 
 		std::println("Shader '{}' compiled successfully ({} bytes of SPIR-V)", spec.EntryPointName, spirv.size());
+
+		return static_cast<uint32_t>(m_ShaderModules.size() - 1);
 	}
 
 	ShaderModule VulkanContext::CreateShaderModuleFromSPIRV(const void* spirv, size_t numBytes)
@@ -466,5 +491,84 @@ namespace Slate
 		m_ShaderCode.push_back(std::move(code));
 
 		return module;
+	}
+
+	void VulkanContext::CreateGraphicsPipeline(const GraphicsPipelineSpecification& spec)
+	{
+		if (spec.VertexShader >= m_ShaderModules.size() || spec.FragmentShader >= m_ShaderModules.size())
+		{
+			std::println(stderr, "Invalid compute shader index!");
+			return;
+		}
+
+		GraphicsPipeline pipeline { .Spec = spec };
+
+		const VkPipelineLayoutCreateInfo pipelineLayoutInfo
+		{
+			.sType = VK_STRUCTURE_TYPE_PIPELINE_LAYOUT_CREATE_INFO,
+			.setLayoutCount = 0,
+			.pushConstantRangeCount = 0,
+		};
+		if (vkCreatePipelineLayout(m_Device, &pipelineLayoutInfo, nullptr, &pipeline.PipelineLayout) != VK_SUCCESS)
+		{
+			std::println(stderr, "Failed to create the pipeline layout!");
+			return;
+		}
+
+		const ShaderModule& vertexShader = m_ShaderModules[spec.VertexShader];
+		const ShaderModule& fragmentShader = m_ShaderModules[spec.FragmentShader];
+
+		//TODO: shader stages and fixed function stages
+
+		std::println("Creating graphics pipeline (Vertex Shader '{}', Fragment Shader '{}')", spec.VertexShader, spec.FragmentShader);
+
+		//TODO: store pipeline
+	}
+
+	void VulkanContext::CreateComputePipeline(const ComputePipelineSpecification& spec)
+	{
+		if (spec.ComputeShader >= m_ShaderModules.size())
+		{
+			std::println(stderr, "Invalid compute shader index!");
+			return;
+		}
+
+		ComputePipeline pipeline { .Spec = spec };
+
+		const VkPipelineLayoutCreateInfo pipelineLayoutInfo
+		{
+			.sType = VK_STRUCTURE_TYPE_PIPELINE_LAYOUT_CREATE_INFO,
+			.setLayoutCount = 0,
+			.pushConstantRangeCount = 0,
+		};
+		if (vkCreatePipelineLayout(m_Device, &pipelineLayoutInfo, nullptr, &pipeline.PipelineLayout) != VK_SUCCESS)
+		{
+			std::println(stderr, "Failed to create the pipeline layout!");
+			return;
+		}
+
+		const ShaderModule& shader = m_ShaderModules[spec.ComputeShader];
+
+		const VkPipelineShaderStageCreateInfo shaderStageInfo
+		{
+			.sType = VK_STRUCTURE_TYPE_PIPELINE_SHADER_STAGE_CREATE_INFO,
+			.pNext = &shader.CreateInfo,
+			.stage = VK_SHADER_STAGE_COMPUTE_BIT,
+			.module = VK_NULL_HANDLE,
+			.pName = "main",
+		};
+
+		const VkComputePipelineCreateInfo computePipelineInfo
+		{
+			.sType = VK_STRUCTURE_TYPE_COMPUTE_PIPELINE_CREATE_INFO,
+			.stage = shaderStageInfo,
+			.layout = pipeline.PipelineLayout
+		};
+
+		VK_CHECK(vkCreateComputePipelines(m_Device, nullptr, 1, &computePipelineInfo, nullptr, &pipeline.Pipeline));
+
+		std::println("Compute pipeline created!");
+
+		m_ComputePipelines.push_back(pipeline);
 	}
 }

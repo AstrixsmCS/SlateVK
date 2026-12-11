@@ -19,6 +19,17 @@ namespace Slate
 		const char* EntryPointName { "main" };
 	};
 
+	struct GraphicsPipelineSpecification final
+	{
+		uint32_t VertexShader { UINT32_MAX };
+		uint32_t FragmentShader { UINT32_MAX };
+	};
+
+	struct ComputePipelineSpecification final
+	{
+		uint32_t ComputeShader { UINT32_MAX };
+	};
+
 	struct ContextConfig
 	{
 		VulkanVersion ApiVersion { VulkanVersion::Version_1_3 };
@@ -33,7 +44,9 @@ namespace Slate
 	public:
 		virtual ~Context() = default;
 
-		virtual void CreateShaderModule(const ShaderModuleSpecification& shaderModuleSpec) = 0;
+		virtual void CreateGraphicsPipeline(const GraphicsPipelineSpecification& spec) = 0;
+		virtual void CreateComputePipeline(const ComputePipelineSpecification& spec) = 0;
+		virtual uint32_t CreateShaderModule(const ShaderModuleSpecification& spec) = 0;
 	};
 
 	std::unique_ptr<Context> CreateContext(SDL_Window* window, const ContextConfig& config);

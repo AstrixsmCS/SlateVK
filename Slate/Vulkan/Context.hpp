@@ -33,6 +33,23 @@ namespace Slate
 		};
 	};
 
+	struct GraphicsPipeline final
+	{
+		GraphicsPipelineSpecification Spec;
+
+		VkShaderStageFlags ShaderStages { 0 };
+		VkPipelineLayout PipelineLayout { VK_NULL_HANDLE };
+		VkPipeline Pipeline { VK_NULL_HANDLE };
+	};
+
+	struct ComputePipeline final
+	{
+		ComputePipelineSpecification Spec;
+
+		VkPipelineLayout PipelineLayout { VK_NULL_HANDLE };
+		VkPipeline Pipeline { VK_NULL_HANDLE };
+	};
+
 	class ShaderCompiler final
 	{
 	public:
@@ -54,7 +71,9 @@ namespace Slate
 		void CreateDevice();
 		void InitializeVMA();
 
-		void CreateShaderModule(const ShaderModuleSpecification& spec) override;
+		void CreateGraphicsPipeline(const GraphicsPipelineSpecification& spec) override;
+		void CreateComputePipeline(const ComputePipelineSpecification& spec) override;
+		uint32_t CreateShaderModule(const ShaderModuleSpecification& spec) override;
 	private:
 		void CreateInstance();
 		void CreateSurface();
@@ -78,5 +97,8 @@ namespace Slate
 		ShaderCompiler m_ShaderCompiler;
 		std::vector<ShaderModule> m_ShaderModules;
 		std::vector<std::unique_ptr<uint32_t[]>> m_ShaderCode;
+
+		std::vector<ComputePipeline> m_ComputePipelines;
+		std::vector<GraphicsPipeline> m_GraphicsPipelines;
 	};
 }

@@ -57,13 +57,25 @@ int main()
 	if (!context)
 		return -1;
 
-	context->CreateShaderModule({ .Source = shaderSource, .EntryPointName = "computeMain" });
-	context->CreateShaderModule({ .Source = shaderSource, .EntryPointName = "vertexMain" });
-	context->CreateShaderModule({ .Source = shaderSource, .EntryPointName = "fragmentMain" });
+	const uint32_t computeShader = context->CreateShaderModule({ .Source = shaderSource, .EntryPointName = "computeMain" });
+	const uint32_t vertexShader =context->CreateShaderModule({ .Source = shaderSource, .EntryPointName = "vertexMain" });
+	const uint32_t fragmentShader =context->CreateShaderModule({ .Source = shaderSource, .EntryPointName = "fragmentMain" });
 
+	context->CreateComputePipeline({ .ComputeShader = computeShader });
+	context->CreateGraphicsPipeline({ .VertexShader = vertexShader, .FragmentShader = fragmentShader });
+
+	// TODO: This is the eventual goal for SlateVK's rendering API.
+	// Keep command recording and submission simple
 	while (app.IsRunning())
 	{
 		app.ProcessEvents();
+
+		// auto& commandBuffer = context->AcquireCommandBuffer();
+		// commandBuffer.BeginRendering();
+		// commandBuffer.BindGraphicsPipeline();
+		// commandBuffer.Draw(3);
+		// commandBuffer.EndRendering();
+		// Context->Submit(commandBuffer);
 	}
 
 	return 0;
