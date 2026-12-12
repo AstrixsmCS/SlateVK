@@ -8,6 +8,8 @@
 #define VMA_IMPLEMENTATION
 #include <vk_mem_alloc.h>
 
+#include <vulkan/vk_enum_string_helper.h>
+
 #include <SDL3/SDL_Vulkan.h>
 
 #include <vector>
@@ -53,6 +55,8 @@ namespace Slate
 		if (m_Device != VK_NULL_HANDLE)
 		{
 			vkDeviceWaitIdle(m_Device);
+
+			m_SwapChain.reset();
 
 			for (const GraphicsPipeline& pipeline : m_GraphicsPipelines)
 			{
@@ -682,5 +686,176 @@ namespace Slate
 		VK_CHECK(vkCreateComputePipelines(m_Device, nullptr, 1, &computePipelineInfo, nullptr, &pipeline.Pipeline));
 
 		m_ComputePipelines.push_back(pipeline);
+	}
+
+	void VulkanContext::CreateSwapChain()
+	{
+		if (m_Device == VK_NULL_HANDLE)
+			return;
+
+		int width { 0 };
+		int height { 0 };
+
+		if (!SDL_GetWindowSizeInPixels(m_Window, &width, &height))
+		{
+			std::println(stderr, "Failed to get window size: {}", SDL_GetError());
+			return;
+		}
+
+		if (width <= 0 || height <= 0)
+			return;
+
+		if (m_SwapChain)
+		{
+			if (vkDeviceWaitIdle(m_Device) != VK_SUCCESS)
+				return;
+
+			m_SwapChain.reset();
+		}
+
+		m_SwapChain = std::make_unique<VulkanSwapChain>(*this, static_cast<uint32_t>(width), static_cast<uint32_t>(height));
+	}
+
+	void VulkanContext::Submit()
+	{
+	}
+
+	void VulkanContext::Wait()
+	{
+	}
+
+	VkSurfaceFormatKHR VulkanSwapChain::ChooseSurfaceFormat() const
+	{
+		uint32_t formatCount = 0;
+		vkGetPhysicalDeviceSurfaceFormatsKHR(m_Context.m_PhysicalDevice, m_Context.m_Surface, &formatCount, nullptr);
+		std::vector<VkSurfaceFormatKHR> formats(formatCount);
+		vkGetPhysicalDeviceSurfaceFormatsKHR(m_Context.m_PhysicalDevice, m_Context.m_Surface, &formatCount, formats.data());
+
+		for (const auto& format : formats)
+		{
+			if (format.format == VK_FORMAT_B8G8R8A8_UNORM && format.colorSpace == VK_COLOR_SPACE_SRGB_NONLINEAR_KHR)
+			{
+				return format;
+			}
+		}
+	}
+
+	VkPresentModeKHR VulkanSwapChain::ChoosePresentMode() const
+	{
+		uint32_t modeCount = 0;
+		vkGetPhysicalDeviceSurfacePresentModesKHR(m_Context.m_PhysicalDevice, m_Context.m_Surface, &modeCount, nullptr);
+		std::vector<VkPresentModeKHR> modes(modeCount);
+		vkGetPhysicalDeviceSurfacePresentModesKHR(m_Context.m_PhysicalDevice, m_Context.m_Surface, &modeCount, modes.data());
+
+		for (const auto& mode : modes)
+		{
+			if (mode == VK_PRESENT_MODE_FIFO_KHR)
+			{
+				return mode;
+			}
+		}
+	}
+
+	VulkanSwapChain::VulkanSwapChain(VulkanContext& context, uint32_t width, uint32_t height)
+		: m_Context(context), m_Device(context.m_Device), m_GraphicsQueue(m_Context.m_DeviceQueues.GraphicsQueue), m_Width(width), m_Height(height)
+	{
+		m_SurfaceFormat = ChooseSurfaceFormat();
+		m_PresentMode = ChoosePresentMode();
+
+		VkSurfaceCapabilitiesKHR surfaceCaps{};
+		VK_CHECK(vkGetPhysicalDeviceSurfaceCapabilitiesKHR(context.m_PhysicalDevice, context.m_Surface, &surfaceCaps));
+
+		uint32_t requestedImageCount = std::max(2u, surfaceCaps.minImageCount);
+		if (surfaceCaps.maxImageCount > 0)
+		{
+			requestedImageCount = std::min(requestedImageCount, surfaceCaps.maxImageCount);
+		}
+
+		m_Width = std::clamp(width, surfaceCaps.minImageExtent.width, surfaceCaps.maxImageExtent.width);
+		m_Height = std::clamp(height, surfaceCaps.minImageExtent.height, surfaceCaps.maxImageExtent.height);
+
+		const VkSwapchainCreateInfoKHR swapchainInfo
+		{
+			.sType = VK_STRUCTURE_TYPE_SWAPCHAIN_CREATE_INFO_KHR,
+			.surface = context.m_Surface,
+			.minImageCount = requestedImageCount,
+			.imageFormat = m_SurfaceFormat.format,
+			.imageColorSpace = m_SurfaceFormat.colorSpace,
+			.imageExtent = { .width = width, .height = height },
+			.imageArrayLayers = 1,
+			.imageUsage = VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT,
+			.preTransform = surfaceCaps.currentTransform,
+			.compositeAlpha = VK_COMPOSITE_ALPHA_OPAQUE_BIT_KHR,
+			.presentMode = m_PresentMode
+		};
+
+		VK_CHECK(vkCreateSwapchainKHR(m_Device, &swapchainInfo, nullptr, &m_SwapChain));
+
+		uint32_t imageCount = 0;
+		VK_CHECK(vkGetSwapchainImagesKHR(m_Device, m_SwapChain, &imageCount, nullptr));
+		m_Images.resize(imageCount);
+		VK_CHECK(vkGetSwapchainImagesKHR(m_Device, m_SwapChain, &imageCount, m_Images.data()));
+
+		m_ImageViews.resize(imageCount);
+
+		for (size_t i = 0; i < m_Images.size(); ++i)
+		{
+			const VkImageViewCreateInfo imageViewInfo
+			{
+				.sType = VK_STRUCTURE_TYPE_IMAGE_VIEW_CREATE_INFO,
+				.image = m_Images[i],
+				.viewType = VK_IMAGE_VIEW_TYPE_2D,
+				.format = m_SurfaceFormat.format,
+				.subresourceRange
+				{
+					.aspectMask = VK_IMAGE_ASPECT_COLOR_BIT,
+					.baseMipLevel = 0,
+					.levelCount = 1,
+					.baseArrayLayer = 0,
+					.layerCount = 1
+				}
+			};
+
+			VK_CHECK(vkCreateImageView(m_Device, &imageViewInfo, nullptr, &m_ImageViews[i]));
+		}
+
+		m_AcquireSemaphores.resize(m_Images.size());
+		for (VkSemaphore &semaphore : m_AcquireSemaphores)
+		{
+			VkSemaphoreCreateInfo semaphoreInfo { .sType = VK_STRUCTURE_TYPE_SEMAPHORE_CREATE_INFO };
+			VK_CHECK(vkCreateSemaphore(m_Device, &semaphoreInfo, nullptr, &semaphore));
+		}
+
+		std::println("Swapchain created: {}x{}", m_Width, m_Height);
+	}
+
+	VulkanSwapChain::~VulkanSwapChain()
+	{
+		for (VkSemaphore semaphore : m_AcquireSemaphores)
+		{
+			if (semaphore != VK_NULL_HANDLE)
+				vkDestroySemaphore(m_Device, semaphore, nullptr);
+		}
+
+		for (VkImageView imageView : m_ImageViews)
+		{
+			if (imageView != VK_NULL_HANDLE)
+				vkDestroyImageView(m_Device, imageView, nullptr);
+		}
+
+		if (m_SwapChain != VK_NULL_HANDLE)
+			vkDestroySwapchainKHR(m_Device, m_SwapChain, nullptr);
+
+		std::println("Swapchain destroyed!");
+	}
+
+	VkResult VulkanSwapChain::AcquireNextImage()
+	{
+		return VK_ERROR_INITIALIZATION_FAILED; // To prevent use until implemented
+	}
+
+	VkResult VulkanSwapChain::Present(VkSemaphore waitSemaphore)
+	{
+		return VK_ERROR_INITIALIZATION_FAILED; // To prevent use until implemented
 	}
 }

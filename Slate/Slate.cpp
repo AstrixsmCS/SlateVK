@@ -28,6 +28,8 @@ namespace Slate
 
 		context->InitializeVMA();
 
+		context->CreateSwapChain();
+
 		return context;
 	}
 }

@@ -14,11 +14,51 @@
 
 namespace Slate
 {
+	class VulkanContext;
+
 	struct DeviceQueues
 	{
 		uint32_t GraphicsQueueFamilyIndex { UINT32_MAX };
 
 		VkQueue GraphicsQueue { VK_NULL_HANDLE };
+	};
+
+	class VulkanSwapChain final
+	{
+	public:
+		VulkanSwapChain(VulkanContext& context, uint32_t width, uint32_t height);
+		~VulkanSwapChain();
+
+		VkResult AcquireNextImage();
+		VkResult Present(VkSemaphore waitSemaphore);
+
+		VkImage GetCurrentImage() const { return m_Images[m_CurrentImageIndex]; };
+		VkImageView GetCurrentImageView() const { return m_ImageViews[m_CurrentImageIndex]; };
+
+		const VkSurfaceFormatKHR& GetSurfaceFormat() const { return m_SurfaceFormat; };
+		uint32_t GetCurrentImageIndex() const { return m_CurrentImageIndex; };
+		uint32_t GetImageCount() const { return static_cast<uint32_t>(m_Images.size()); };
+	private:
+		VkSurfaceFormatKHR ChooseSurfaceFormat() const;
+		VkPresentModeKHR ChoosePresentMode() const;
+	private:
+		VulkanContext& m_Context;
+		VkDevice m_Device { VK_NULL_HANDLE };
+		VkQueue m_GraphicsQueue { VK_NULL_HANDLE };
+
+		uint32_t m_Width { 0 };
+		uint32_t m_Height { 0 };
+
+		uint32_t m_CurrentImageIndex { 0 };
+
+		VkSwapchainKHR m_SwapChain { VK_NULL_HANDLE };
+		VkSurfaceFormatKHR m_SurfaceFormat { .format = VK_FORMAT_UNDEFINED };
+		VkPresentModeKHR m_PresentMode { VK_PRESENT_MODE_FIFO_KHR };
+
+		std::vector<VkImage> m_Images;
+		std::vector<VkImageView> m_ImageViews;
+
+		std::vector<VkSemaphore> m_AcquireSemaphores;
 	};
 
 	struct ShaderModule final
@@ -66,6 +106,9 @@ namespace Slate
 		VulkanContext(SDL_Window* window, const ContextConfig& config);
 		~VulkanContext() override;
 
+		void Submit() override;
+		void Wait() override;
+
 		void SelectPhysicalDevice();
 		bool FindGraphicsQueue();
 		void CreateDevice();
@@ -74,6 +117,8 @@ namespace Slate
 		void CreateGraphicsPipeline(const GraphicsPipelineSpecification& spec) override;
 		void CreateComputePipeline(const ComputePipelineSpecification& spec) override;
 		uint32_t CreateShaderModule(const ShaderModuleSpecification& spec) override;
+
+		void CreateSwapChain();
 	private:
 		void CreateInstance();
 		void CreateSurface();
@@ -92,6 +137,8 @@ namespace Slate
 
 		DeviceQueues m_DeviceQueues { .GraphicsQueueFamilyIndex = UINT32_MAX };
 
+		std::unique_ptr<VulkanSwapChain> m_SwapChain;
+
 		VmaAllocator m_VmaAllocator { nullptr };
 
 		ShaderCompiler m_ShaderCompiler;
@@ -100,5 +147,7 @@ namespace Slate
 
 		std::vector<ComputePipeline> m_ComputePipelines;
 		std::vector<GraphicsPipeline> m_GraphicsPipelines;
+
+		friend class VulkanSwapChain;
 	};
 }

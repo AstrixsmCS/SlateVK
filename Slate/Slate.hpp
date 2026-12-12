@@ -44,6 +44,9 @@ namespace Slate
 	public:
 		virtual ~Context() = default;
 
+		virtual void Submit() = 0;
+		virtual void Wait() = 0;
+
 		virtual void CreateGraphicsPipeline(const GraphicsPipelineSpecification& spec) = 0;
 		virtual void CreateComputePipeline(const ComputePipelineSpecification& spec) = 0;
 		virtual uint32_t CreateShaderModule(const ShaderModuleSpecification& spec) = 0;
