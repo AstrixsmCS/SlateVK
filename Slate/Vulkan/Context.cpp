@@ -11,6 +11,9 @@
 #include <SDL3/SDL_Vulkan.h>
 
 #include <vector>
+#include <fstream>
+#include <iterator>
+#include <string>
 
 namespace Slate
 {
@@ -457,11 +460,48 @@ namespace Slate
 		return true;
 	}
 
+	bool ShaderCompiler::Compile(const std::filesystem::path& shaderPath, const char* entryPointName, std::vector<uint8_t>* outSPIRV)
+	{
+		if (!outSPIRV || !entryPointName)
+			return false;
+
+		outSPIRV->clear();
+
+		std::ifstream file(shaderPath, std::ios::binary);
+
+		if (!file)
+		{
+			std::println(stderr, "Failed to open shader file: {}", shaderPath.string());
+			return false;
+		}
+
+		const std::string source
+		{
+			std::istreambuf_iterator<char>(file), std::istreambuf_iterator<char>()
+		};
+
+		if (file.bad() || source.empty())
+		{
+			std::println(stderr, "Failed to read shader file: {}", shaderPath.string());
+			return false;
+		}
+
+		return Compile(std::string_view(source), entryPointName, outSPIRV);
+	}
+
 	uint32_t VulkanContext::CreateShaderModule(const ShaderModuleSpecification& spec)
 	{
 		std::vector<uint8_t> spirv;
 
-		if (!m_ShaderCompiler.Compile(spec.Source, spec.EntryPointName, &spirv))
+		if (spec.Source.empty() == spec.FilePath.empty())
+		{
+			std::println(stderr, "Specify either shader source or a shader file path!");
+			return UINT32_MAX;
+		}
+
+		const bool compiled = !spec.FilePath.empty() ? m_ShaderCompiler.Compile(spec.FilePath, spec.EntryPointName, &spirv) : m_ShaderCompiler.Compile(spec.Source, spec.EntryPointName, &spirv);
+
+		if (!compiled)
 		{
 			std::println(stderr, "Failed to compile shader '{}'", spec.EntryPointName);
 			return UINT32_MAX;

@@ -11,6 +11,7 @@
 
 #include <vector>
 #include <string_view>
+#include <filesystem>
 
 namespace Slate
 {
@@ -96,6 +97,7 @@ namespace Slate
 		ShaderCompiler() = default;
 
 		bool Compile(std::string_view shaderSource, const char* entryPointName, std::vector<uint8_t>* outSPIRV);
+		bool Compile(const std::filesystem::path& shaderPath, const char* entryPointName, std::vector<uint8_t>* outSPIRV);
 	private:
 		Slang::ComPtr<slang::IGlobalSession> m_GlobalSession;
 	};

@@ -2,6 +2,7 @@
 
 #include <memory>
 #include <string_view>
+#include <filesystem>
 
 struct SDL_Window;
 
@@ -16,6 +17,7 @@ namespace Slate
 	struct ShaderModuleSpecification
 	{
 		std::string_view Source;
+		std::filesystem::path FilePath{};
 		const char* EntryPointName { "main" };
 	};
 
