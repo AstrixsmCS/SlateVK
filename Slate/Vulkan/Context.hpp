@@ -114,8 +114,8 @@ namespace Slate
 		void CreateDevice();
 		void InitializeVMA();
 
-		void CreateGraphicsPipeline(const GraphicsPipelineSpecification& spec) override;
-		void CreateComputePipeline(const ComputePipelineSpecification& spec) override;
+		uint32_t CreateGraphicsPipeline(const GraphicsPipelineSpecification& spec) override;
+		uint32_t CreateComputePipeline(const ComputePipelineSpecification& spec) override;
 		uint32_t CreateShaderModule(const ShaderModuleSpecification& spec) override;
 
 		void CreateSwapChain();

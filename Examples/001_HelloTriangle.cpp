@@ -2,6 +2,8 @@
 
 #include <Slate/Slate.hpp>
 
+#include <print>
+
 int main()
 {
 	constexpr const char* shaderSource = R"(
@@ -31,7 +33,7 @@ int main()
 	)";
 
 	SlateApp app({
-		.Title = "SlateVK - Hello Shader",
+		.Title = "SlateVK - Hello Triangle",
 		.Width = 1600,
 		.Height = 900,
 		.Mode = WindowMode::Windowed,
@@ -43,7 +45,7 @@ int main()
 
 	app.CenterWindow();
 
-	Slate::ContextConfig config
+	const Slate::ContextConfig config
 	{
 		.ApiVersion = Slate::VulkanVersion::Version_1_4,
 		.EnableValidation = true,
@@ -54,14 +56,14 @@ int main()
 	auto context = Slate::CreateContext(app.GetNativeWindow(), config);
 
 	if (!context)
-		return -1;
+		return 1;
 
 	const uint32_t computeShader = context->CreateShaderModule({ .Source = shaderSource, .EntryPointName = "computeMain" });
-	const uint32_t vertexShader =context->CreateShaderModule({ .Source = shaderSource, .EntryPointName = "vertexMain" });
-	const uint32_t fragmentShader =context->CreateShaderModule({ .Source = shaderSource, .EntryPointName = "fragmentMain" });
+	const uint32_t vertexShader = context->CreateShaderModule({ .Source = shaderSource, .EntryPointName = "vertexMain" });
+	const uint32_t fragmentShader = context->CreateShaderModule({ .Source = shaderSource, .EntryPointName = "fragmentMain" });
 
-	context->CreateComputePipeline({ .ComputeShader = computeShader });
-	context->CreateGraphicsPipeline({ .VertexShader = vertexShader, .FragmentShader = fragmentShader });
+	const uint32_t computePipeline = context->CreateComputePipeline({ .ComputeShader = computeShader });
+	const uint32_t graphicsPipeline = context->CreateGraphicsPipeline({ .VertexShader = vertexShader, .FragmentShader = fragmentShader });
 
 	// TODO: This is the eventual goal for SlateVK's rendering API.
 	// Keep command recording and submission simple

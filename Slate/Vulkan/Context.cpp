@@ -8,8 +8,6 @@
 #define VMA_IMPLEMENTATION
 #include <vk_mem_alloc.h>
 
-#include <vulkan/vk_enum_string_helper.h>
-
 #include <SDL3/SDL_Vulkan.h>
 
 #include <vector>
@@ -499,12 +497,12 @@ namespace Slate
 		return module;
 	}
 
-	void VulkanContext::CreateGraphicsPipeline(const GraphicsPipelineSpecification& spec)
+	uint32_t VulkanContext::CreateGraphicsPipeline(const GraphicsPipelineSpecification& spec)
 	{
 		if (spec.VertexShader >= m_ShaderModules.size() || spec.FragmentShader >= m_ShaderModules.size())
 		{
 			std::println(stderr, "Invalid graphics shader index!");
-			return;
+			return UINT32_MAX;
 		}
 
 		GraphicsPipeline pipeline { .Spec = spec };
@@ -518,7 +516,7 @@ namespace Slate
 		if (vkCreatePipelineLayout(m_Device, &pipelineLayoutInfo, nullptr, &pipeline.PipelineLayout) != VK_SUCCESS)
 		{
 			std::println(stderr, "Failed to create the pipeline layout!");
-			return;
+			return UINT32_MAX;
 		}
 
 		const ShaderModule& vertexShader = m_ShaderModules[spec.VertexShader];
@@ -528,14 +526,14 @@ namespace Slate
 		{
 			{
 				.sType = VK_STRUCTURE_TYPE_PIPELINE_SHADER_STAGE_CREATE_INFO,
-				.pNext = &vertexShader,
+				.pNext = &vertexShader.CreateInfo,
 				.stage = VK_SHADER_STAGE_VERTEX_BIT,
 				.module = VK_NULL_HANDLE,
 				.pName = "main"
 			},
 			{
 				.sType = VK_STRUCTURE_TYPE_PIPELINE_SHADER_STAGE_CREATE_INFO,
-				.pNext = &fragmentShader,
+				.pNext = &fragmentShader.CreateInfo,
 				.stage = VK_SHADER_STAGE_FRAGMENT_BIT,
 				.module = VK_NULL_HANDLE,
 				.pName = "main"
@@ -556,8 +554,8 @@ namespace Slate
 		const VkPipelineDepthStencilStateCreateInfo depthStencilInfo
 		{
 			.sType = VK_STRUCTURE_TYPE_PIPELINE_DEPTH_STENCIL_STATE_CREATE_INFO,
-			.depthTestEnable = VK_TRUE,
-			.depthWriteEnable = VK_TRUE,
+			.depthTestEnable = VK_FALSE,
+			.depthWriteEnable = VK_FALSE,
 			.depthCompareOp = VK_COMPARE_OP_LESS,
 			.stencilTestEnable = VK_FALSE
 		};
@@ -575,7 +573,7 @@ namespace Slate
 		{
 			.sType = VK_STRUCTURE_TYPE_PIPELINE_RASTERIZATION_STATE_CREATE_INFO,
 			.polygonMode = VK_POLYGON_MODE_FILL,
-			.cullMode = VK_CULL_MODE_BACK_BIT,
+			.cullMode = VK_CULL_MODE_NONE,
 			.frontFace = VK_FRONT_FACE_COUNTER_CLOCKWISE,
 			.lineWidth = 1.0f,
 		};
@@ -609,12 +607,11 @@ namespace Slate
 			.pDynamicStates = dynamicState.data()
 		};
 
-		const VkFormat colorFormat = VK_FORMAT_B8G8R8A8_UNORM;
 		VkPipelineRenderingCreateInfo renderInfo
 		{
 			.sType = VK_STRUCTURE_TYPE_PIPELINE_RENDERING_CREATE_INFO,
 			.colorAttachmentCount = 1,
-			.pColorAttachmentFormats = &colorFormat, //TODO: swapchain format
+			.pColorAttachmentFormats = &m_SwapChain->GetSurfaceFormat().format,
 			.depthAttachmentFormat = VK_FORMAT_UNDEFINED, // TODO: Depth image format
 		};
 
@@ -641,14 +638,16 @@ namespace Slate
 		VK_CHECK(vkCreateGraphicsPipelines(m_Device, nullptr, 1, &GraphicsPipelineInfo, nullptr, &pipeline.Pipeline));
 
 		m_GraphicsPipelines.push_back(pipeline);
+
+		return static_cast<uint32_t>(m_GraphicsPipelines.size() - 1);
 	}
 
-	void VulkanContext::CreateComputePipeline(const ComputePipelineSpecification& spec)
+	uint32_t VulkanContext::CreateComputePipeline(const ComputePipelineSpecification& spec)
 	{
 		if (spec.ComputeShader >= m_ShaderModules.size())
 		{
 			std::println(stderr, "Invalid compute shader index!");
-			return;
+			return UINT32_MAX;
 		}
 
 		ComputePipeline pipeline { .Spec = spec };
@@ -662,7 +661,7 @@ namespace Slate
 		if (vkCreatePipelineLayout(m_Device, &pipelineLayoutInfo, nullptr, &pipeline.PipelineLayout) != VK_SUCCESS)
 		{
 			std::println(stderr, "Failed to create the pipeline layout!");
-			return;
+			return UINT32_MAX;
 		}
 
 		const ShaderModule& shader = m_ShaderModules[spec.ComputeShader];
@@ -686,6 +685,8 @@ namespace Slate
 		VK_CHECK(vkCreateComputePipelines(m_Device, nullptr, 1, &computePipelineInfo, nullptr, &pipeline.Pipeline));
 
 		m_ComputePipelines.push_back(pipeline);
+
+		return static_cast<uint32_t>(m_ComputePipelines.size() - 1);
 	}
 
 	void VulkanContext::CreateSwapChain()
@@ -716,14 +717,6 @@ namespace Slate
 		m_SwapChain = std::make_unique<VulkanSwapChain>(*this, static_cast<uint32_t>(width), static_cast<uint32_t>(height));
 	}
 
-	void VulkanContext::Submit()
-	{
-	}
-
-	void VulkanContext::Wait()
-	{
-	}
-
 	VkSurfaceFormatKHR VulkanSwapChain::ChooseSurfaceFormat() const
 	{
 		uint32_t formatCount = 0;
@@ -738,6 +731,8 @@ namespace Slate
 				return format;
 			}
 		}
+
+		return { .format = VK_FORMAT_UNDEFINED };
 	}
 
 	VkPresentModeKHR VulkanSwapChain::ChoosePresentMode() const
@@ -754,6 +749,8 @@ namespace Slate
 				return mode;
 			}
 		}
+
+		return VK_PRESENT_MODE_FIFO_KHR;
 	}
 
 	VulkanSwapChain::VulkanSwapChain(VulkanContext& context, uint32_t width, uint32_t height)
