@@ -33,7 +33,7 @@ namespace Slate
 	}
 
 	VulkanContext::VulkanContext(SDL_Window* window, const ContextConfig& config)
-		: m_Window(window), m_Config(config)
+		: m_Window(window), m_Config(config), m_ActiveCommandBuffer(*this)
 	{
 		if (!m_Window)
 			return;
@@ -754,10 +754,10 @@ namespace Slate
 		return static_cast<uint32_t>(m_ComputePipelines.size() - 1);
 	}
 
-	void VulkanContext::CreateSwapChain()
+	bool VulkanContext::CreateSwapChain()
 	{
 		if (m_Device == VK_NULL_HANDLE)
-			return;
+			return false;
 
 		int width { 0 };
 		int height { 0 };
@@ -765,21 +765,23 @@ namespace Slate
 		if (!SDL_GetWindowSizeInPixels(m_Window, &width, &height))
 		{
 			std::println(stderr, "Failed to get window size: {}", SDL_GetError());
-			return;
+			return false;
 		}
 
 		if (width <= 0 || height <= 0)
-			return;
+			return false;
 
 		if (m_SwapChain)
 		{
-			if (vkDeviceWaitIdle(m_Device) != VK_SUCCESS)
-				return;
-
+			VK_CHECK(vkDeviceWaitIdle(m_Device));
 			m_SwapChain.reset();
 		}
 
 		m_SwapChain = std::make_unique<VulkanSwapChain>(*this, static_cast<uint32_t>(width), static_cast<uint32_t>(height));
+
+		m_SwapChainNeedsRecreation = false;
+
+		return true;
 	}
 
 	VkSurfaceFormatKHR VulkanSwapChain::ChooseSurfaceFormat() const
@@ -973,5 +975,281 @@ namespace Slate
 			};
 			VK_CHECK(vkAllocateCommandBuffers(m_Device, &allocateInfo, &frame.CommandBuffer));
 		}
+	}
+
+	bool VulkanContext::BeginFrame()
+	{
+		assert(m_ActiveCommandBuffer.m_CommandBuffer == VK_NULL_HANDLE);
+
+		if (!m_SwapChain || m_SwapChainNeedsRecreation)
+		{
+			if (!CreateSwapChain())
+				return false;
+		}
+
+		const uint32_t frameIndex = m_FrameIndex % MaxFramesInFlight;
+		const uint64_t waitValue = m_NextSignalValue - MaxFramesInFlight; // Frame N signals (MaxFramesInFlight + 1 + N) and waits on N + 1.
+
+		const VkSemaphoreWaitInfo waitInfo
+		{
+			.sType = VK_STRUCTURE_TYPE_SEMAPHORE_WAIT_INFO,
+			.semaphoreCount = 1,
+			.pSemaphores = &m_TimelineSemaphore,
+			.pValues = &waitValue
+		};
+
+		VK_CHECK(vkWaitSemaphores(m_Device, &waitInfo, UINT64_MAX));
+
+		FrameData& frame = m_FrameResources[frameIndex];
+
+		VK_CHECK(vkResetCommandPool(m_Device, frame.CommandPool, 0));
+
+		const VkResult result = m_SwapChain->AcquireNextImage(frame.AcquireSemaphore);
+
+		if (result == VK_ERROR_OUT_OF_DATE_KHR || result == VK_SUBOPTIMAL_KHR)
+		{
+			m_SwapChainNeedsRecreation = true;
+
+			if (result == VK_ERROR_OUT_OF_DATE_KHR)
+				return false;
+		}
+		else
+		{
+			VK_CHECK(result);
+		}
+
+		const VkCommandBufferBeginInfo beginInfo
+		{
+			.sType = VK_STRUCTURE_TYPE_COMMAND_BUFFER_BEGIN_INFO,
+			.flags = VK_COMMAND_BUFFER_USAGE_ONE_TIME_SUBMIT_BIT
+		};
+
+		vkBeginCommandBuffer(frame.CommandBuffer, &beginInfo);
+
+		m_ActiveCommandBuffer.m_CommandBuffer = frame.CommandBuffer;
+
+		return true;
+	}
+
+	bool VulkanContext::EndFrame()
+	{
+		assert(m_ActiveCommandBuffer.m_CommandBuffer != VK_NULL_HANDLE);
+
+		const uint32_t frameIndex = m_FrameIndex % MaxFramesInFlight;
+		const FrameData& frame = m_FrameResources[frameIndex];
+
+		const VkImageMemoryBarrier2 presentLayoutBarrier
+		{
+			.sType = VK_STRUCTURE_TYPE_IMAGE_MEMORY_BARRIER_2,
+			.srcStageMask = VK_PIPELINE_STAGE_2_COLOR_ATTACHMENT_OUTPUT_BIT,
+			.srcAccessMask = VK_ACCESS_2_COLOR_ATTACHMENT_WRITE_BIT,
+			.dstStageMask = VK_PIPELINE_STAGE_2_NONE,
+			.dstAccessMask = VK_ACCESS_2_NONE,
+			.oldLayout = VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL,
+			.newLayout = VK_IMAGE_LAYOUT_PRESENT_SRC_KHR,
+			.srcQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED,
+			.dstQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED,
+			.image = m_SwapChain->GetCurrentImage(),
+			.subresourceRange
+			{
+				.aspectMask = VK_IMAGE_ASPECT_COLOR_BIT,
+				.baseMipLevel = 0,
+				.levelCount = 1,
+				.baseArrayLayer = 0,
+				.layerCount = 1
+			}
+		};
+		const VkDependencyInfo presentDependencyInfo
+		{
+			.sType = VK_STRUCTURE_TYPE_DEPENDENCY_INFO,
+			.imageMemoryBarrierCount = 1,
+			.pImageMemoryBarriers = &presentLayoutBarrier
+		};
+		vkCmdPipelineBarrier2(frame.CommandBuffer, &presentDependencyInfo);
+
+		vkEndCommandBuffer(frame.CommandBuffer);
+
+		// ensure swapchain image is actually vailable to start color output
+		const VkSemaphoreSubmitInfo imageAcquireWaitInfo
+		{
+			.sType = VK_STRUCTURE_TYPE_SEMAPHORE_SUBMIT_INFO,
+			.semaphore = frame.AcquireSemaphore,
+			.stageMask = VK_PIPELINE_STAGE_2_COLOR_ATTACHMENT_OUTPUT_BIT // wait before drawing to image
+		};
+
+		// signal that the image can be presented
+		const std::vector<VkSemaphoreSubmitInfo> semaphoreSignals
+		{
+			{ // render work completion signal
+				.sType = VK_STRUCTURE_TYPE_SEMAPHORE_SUBMIT_INFO,
+				.semaphore = m_SwapChain->GetPresentSemaphore(),
+				.stageMask = VK_PIPELINE_STAGE_2_ALL_COMMANDS_BIT
+			},
+			{ // entire frame is completed (timeline)
+				.sType = VK_STRUCTURE_TYPE_SEMAPHORE_SUBMIT_INFO,
+				.semaphore = m_TimelineSemaphore,
+				.value = m_NextSignalValue,
+				.stageMask = VK_PIPELINE_STAGE_2_ALL_COMMANDS_BIT
+			}
+		};
+
+		const VkCommandBufferSubmitInfo commandBufferInfo
+		{
+			.sType = VK_STRUCTURE_TYPE_COMMAND_BUFFER_SUBMIT_INFO,
+			.commandBuffer = frame.CommandBuffer
+		};
+
+		const VkSubmitInfo2 submitInfo
+		{
+			.sType = VK_STRUCTURE_TYPE_SUBMIT_INFO_2,
+			.waitSemaphoreInfoCount = 1,
+			.pWaitSemaphoreInfos = &imageAcquireWaitInfo, // ensure the image is ready
+			.commandBufferInfoCount = 1,
+			.pCommandBufferInfos = &commandBufferInfo,
+			.signalSemaphoreInfoCount = static_cast<uint32_t>(semaphoreSignals.size()),
+			.pSignalSemaphoreInfos = semaphoreSignals.data()
+		};
+
+		vkQueueSubmit2(m_DeviceQueues.GraphicsQueue, 1, &submitInfo, VK_NULL_HANDLE);
+
+		++m_FrameIndex;
+		++m_NextSignalValue;
+
+		m_ActiveCommandBuffer.m_CommandBuffer = VK_NULL_HANDLE;
+
+		const VkResult result = m_SwapChain->Present();
+
+		if (result == VK_ERROR_OUT_OF_DATE_KHR || result == VK_SUBOPTIMAL_KHR)
+		{
+			m_SwapChainNeedsRecreation = true;
+			return false;
+		}
+
+		VK_CHECK(result);
+
+		return true;
+	}
+
+	VulkanCommandBuffer::VulkanCommandBuffer(VulkanContext& context)
+		: m_Context(context)
+	{
+	}
+
+	void VulkanCommandBuffer::BeginRendering()
+	{
+		assert(m_CommandBuffer != VK_NULL_HANDLE);
+
+		const auto& swapChain = *m_Context.m_SwapChain;
+
+		const VkImageMemoryBarrier2 layoutBarrier
+		{
+			.sType = VK_STRUCTURE_TYPE_IMAGE_MEMORY_BARRIER_2,
+			.srcStageMask = VK_PIPELINE_STAGE_2_COLOR_ATTACHMENT_OUTPUT_BIT,
+			.srcAccessMask = VK_ACCESS_2_NONE,
+			.dstStageMask = VK_PIPELINE_STAGE_2_COLOR_ATTACHMENT_OUTPUT_BIT,
+			.dstAccessMask = VK_ACCESS_2_COLOR_ATTACHMENT_WRITE_BIT,
+			.oldLayout = VK_IMAGE_LAYOUT_UNDEFINED,
+			.newLayout = VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL,
+			.srcQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED,
+			.dstQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED,
+			.image = swapChain.GetCurrentImage(),
+			.subresourceRange
+			{
+				.aspectMask = VK_IMAGE_ASPECT_COLOR_BIT,
+				.baseMipLevel = 0,
+				.levelCount = 1,
+				.baseArrayLayer = 0,
+				.layerCount = 1
+			}
+		};
+		const VkDependencyInfo dependencyInfo
+		{
+			.sType = VK_STRUCTURE_TYPE_DEPENDENCY_INFO,
+			.imageMemoryBarrierCount = 1,
+			.pImageMemoryBarriers = &layoutBarrier
+		};
+		vkCmdPipelineBarrier2(m_CommandBuffer, &dependencyInfo);
+
+		const VkRenderingAttachmentInfo colorAttachmentInfo
+		{
+			.sType = VK_STRUCTURE_TYPE_RENDERING_ATTACHMENT_INFO,
+			.imageView = swapChain.GetCurrentImageView(),
+			.imageLayout = VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL,
+			.loadOp = VK_ATTACHMENT_LOAD_OP_CLEAR,
+			.storeOp = VK_ATTACHMENT_STORE_OP_STORE,
+			.clearValue { .color = {{ 0.1f, 0.1f, 0.1f, 1.0f }} }
+		};
+		const VkRenderingInfo renderingInfo
+		{
+			.sType = VK_STRUCTURE_TYPE_RENDERING_INFO,
+			.renderArea
+			{
+				.offset = { .x = 0, .y = 0 },
+				.extent = { .width = swapChain.m_Width, .height = swapChain.m_Height }
+			},
+			.layerCount = 1,
+			.colorAttachmentCount = 1,
+			.pColorAttachments = &colorAttachmentInfo
+		};
+
+		vkCmdBeginRendering(m_CommandBuffer, &renderingInfo);
+
+		const VkViewport viewport
+		{
+			.x = 0.0f,
+			.y = 0.0f,
+			.width = static_cast<float>(swapChain.m_Width),
+			.height = static_cast<float>(swapChain.m_Height),
+			.minDepth = 0.0f,
+			.maxDepth = 1.0f
+		};
+		vkCmdSetViewport(m_CommandBuffer, 0, 1, &viewport);
+
+		const VkRect2D scissor
+		{
+			.offset = { .x = 0, .y = 0 },
+			.extent = { .width = swapChain.m_Width, .height = swapChain.m_Height }
+		};
+		vkCmdSetScissor(m_CommandBuffer, 0, 1, &scissor);
+	}
+
+	void VulkanCommandBuffer::EndRendering()
+	{
+		assert(m_CommandBuffer != VK_NULL_HANDLE);
+
+		vkCmdEndRendering(m_CommandBuffer);
+	}
+
+	void VulkanCommandBuffer::BindGraphicsPipeline(uint32_t pipeline)
+	{
+		assert(m_CommandBuffer != VK_NULL_HANDLE);
+
+		if (pipeline >= m_Context.m_GraphicsPipelines.size())
+		{
+			std::println(stderr, "Invalid graphics pipeline index!");
+			std::abort();
+		}
+
+		vkCmdBindPipeline(m_CommandBuffer, VK_PIPELINE_BIND_POINT_GRAPHICS, m_Context.m_GraphicsPipelines[pipeline].Pipeline);
+	}
+
+	void VulkanCommandBuffer::BindComputePipeline(uint32_t pipeline)
+	{
+		assert(m_CommandBuffer != VK_NULL_HANDLE);
+
+		if (pipeline >= m_Context.m_ComputePipelines.size())
+		{
+			std::println(stderr, "Invalid compute pipeline index!");
+			std::abort();
+		}
+
+		vkCmdBindPipeline(m_CommandBuffer, VK_PIPELINE_BIND_POINT_COMPUTE, m_Context.m_ComputePipelines[pipeline].Pipeline);
+	}
+
+	void VulkanCommandBuffer::Draw(uint32_t vertexCount, uint32_t instanceCount)
+	{
+		assert(m_CommandBuffer != VK_NULL_HANDLE);
+
+		vkCmdDraw(m_CommandBuffer, vertexCount, instanceCount, 0, 0);
 	}
 }

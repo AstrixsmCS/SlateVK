@@ -2,8 +2,6 @@
 
 #include <Slate/Slate.hpp>
 
-#include <print>
-
 int main()
 {
 	constexpr const char* shaderSource = R"(
@@ -46,18 +44,21 @@ int main()
 	const uint32_t computePipeline = context->CreateComputePipeline({ .ComputeShader = computeShader });
 	const uint32_t graphicsPipeline = context->CreateGraphicsPipeline({ .VertexShader = vertexShader, .FragmentShader = fragmentShader });
 
-	// TODO: This is the eventual goal for SlateVK's rendering API.
-	// Keep command recording and submission simple
 	while (app.IsRunning())
 	{
 		app.ProcessEvents();
 
-		// auto& commandBuffer = context->AcquireCommandBuffer();
-		// commandBuffer.BeginRendering();
-		// commandBuffer.BindGraphicsPipeline();
-		// commandBuffer.Draw(3);
-		// commandBuffer.EndRendering();
-		// Context->Submit(commandBuffer);
+		if (!context->BeginFrame())
+			continue;
+
+		auto& commandBuffer = context->GetCommandBuffer();
+
+		commandBuffer.BeginRendering();
+		commandBuffer.BindGraphicsPipeline(graphicsPipeline);
+		commandBuffer.Draw(3);
+		commandBuffer.EndRendering();
+
+		context->EndFrame();
 	}
 
 	return 0;

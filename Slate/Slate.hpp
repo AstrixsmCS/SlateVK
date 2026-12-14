@@ -42,13 +42,28 @@ namespace Slate
 		bool EnableSyncValidation { false };
 	};
 
+	class CommandBuffer
+	{
+	public:
+		virtual ~CommandBuffer() = default;
+
+		virtual void BeginRendering() = 0;
+		virtual void EndRendering() = 0;
+
+		virtual void BindGraphicsPipeline(uint32_t pipeline) = 0;
+		virtual void BindComputePipeline(uint32_t pipeline) = 0;
+
+		virtual void Draw(uint32_t vertexCount, uint32_t instanceCount = 1) = 0;
+	};
+
 	class Context
 	{
 	public:
 		virtual ~Context() = default;
 
-		virtual void Submit() = 0;
-		virtual void Wait() = 0;
+		virtual bool BeginFrame() = 0;
+		virtual bool EndFrame() = 0;
+		virtual CommandBuffer& GetCommandBuffer() = 0;
 
 		virtual uint32_t CreateGraphicsPipeline(const GraphicsPipelineSpecification& spec) = 0;
 		virtual uint32_t CreateComputePipeline(const ComputePipelineSpecification& spec) = 0;

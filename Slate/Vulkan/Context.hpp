@@ -42,12 +42,12 @@ namespace Slate
 		VkResult AcquireNextImage(VkSemaphore acquireSemaphore);
 		VkResult Present();
 
-		VkImage GetCurrentImage() const { return m_Images[m_CurrentImageIndex]; };
-		VkImageView GetCurrentImageView() const { return m_ImageViews[m_CurrentImageIndex]; };
+		VkImage GetCurrentImage() const { return m_Images[m_CurrentImageIndex]; }
+		VkImageView GetCurrentImageView() const { return m_ImageViews[m_CurrentImageIndex]; }
 
-		const VkSurfaceFormatKHR& GetSurfaceFormat() const { return m_SurfaceFormat; };
-		uint32_t GetCurrentImageIndex() const { return m_CurrentImageIndex; };
-		uint32_t GetImageCount() const { return static_cast<uint32_t>(m_Images.size()); };
+		const VkSurfaceFormatKHR& GetSurfaceFormat() const { return m_SurfaceFormat; }
+		uint32_t GetCurrentImageIndex() const { return m_CurrentImageIndex; }
+		uint32_t GetImageCount() const { return static_cast<uint32_t>(m_Images.size()); }
 
 		VkSemaphore GetPresentSemaphore() const { return m_PresentSemaphores[m_CurrentImageIndex]; }
 	private:
@@ -71,6 +71,8 @@ namespace Slate
 		std::vector<VkImageView> m_ImageViews;
 
 		std::vector<VkSemaphore> m_PresentSemaphores;
+
+		friend class VulkanCommandBuffer;
 	};
 
 	struct ShaderModule final
@@ -113,14 +115,34 @@ namespace Slate
 		Slang::ComPtr<slang::IGlobalSession> m_GlobalSession;
 	};
 
+	class VulkanCommandBuffer final : public CommandBuffer
+	{
+	public:
+		VulkanCommandBuffer(VulkanContext& context);
+
+		void BeginRendering() override;
+		void EndRendering() override;
+
+		void BindGraphicsPipeline(uint32_t pipeline) override;
+		void BindComputePipeline(uint32_t pipeline) override;
+
+		void Draw(uint32_t vertexCount, uint32_t instanceCount = 1) override;
+	private:
+		VulkanContext& m_Context;
+		VkCommandBuffer m_CommandBuffer { VK_NULL_HANDLE };
+
+		friend class VulkanContext;
+	};
+
 	class VulkanContext final : public Context
 	{
 	public:
 		VulkanContext(SDL_Window* window, const ContextConfig& config);
 		~VulkanContext() override;
 
-		void Submit() override;
-		void Wait() override;
+		CommandBuffer& GetCommandBuffer() override { return m_ActiveCommandBuffer; }
+		bool BeginFrame() override;
+		bool EndFrame() override;
 
 		void SelectPhysicalDevice();
 		bool FindGraphicsQueue();
@@ -131,7 +153,7 @@ namespace Slate
 		uint32_t CreateComputePipeline(const ComputePipelineSpecification& spec) override;
 		uint32_t CreateShaderModule(const ShaderModuleSpecification& spec) override;
 
-		void CreateSwapChain();
+		bool CreateSwapChain();
 	private:
 		void CreateInstance();
 		void CreateSurface();
@@ -174,7 +196,11 @@ namespace Slate
 		VkSemaphore m_TimelineSemaphore { VK_NULL_HANDLE };
 		uint64_t m_NextSignalValue { MaxFramesInFlight + 1 };
 
+		VulkanCommandBuffer m_ActiveCommandBuffer;
+
+		bool m_SwapChainNeedsRecreation { false };
 
 		friend class VulkanSwapChain;
+		friend class VulkanCommandBuffer;
 	};
 }
