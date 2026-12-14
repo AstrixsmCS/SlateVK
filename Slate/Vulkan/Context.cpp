@@ -14,6 +14,7 @@
 #include <fstream>
 #include <iterator>
 #include <string>
+#include <algorithm>
 
 namespace Slate
 {
@@ -62,11 +63,11 @@ namespace Slate
 
 			for (const FrameData& frame : m_FrameResources)
 			{
-				if (frame.m_AcquireSemaphore != VK_NULL_HANDLE)
-					vkDestroySemaphore(m_Device, frame.m_AcquireSemaphore, nullptr);
+				if (frame.AcquireSemaphore != VK_NULL_HANDLE)
+					vkDestroySemaphore(m_Device, frame.AcquireSemaphore, nullptr);
 
-				if (frame.m_CommandPool != VK_NULL_HANDLE)
-					vkDestroyCommandPool(m_Device, frame.m_CommandPool, nullptr); // Destroys buffers implicitly
+				if (frame.CommandPool != VK_NULL_HANDLE)
+					vkDestroyCommandPool(m_Device, frame.CommandPool, nullptr); // Destroys buffers implicitly
 			}
 
 			m_SwapChain.reset();
@@ -89,7 +90,7 @@ namespace Slate
 					vkDestroyPipelineLayout(m_Device, pipeline.PipelineLayout, nullptr);
 			}
 
-			if (m_VmaAllocator != VK_NULL_HANDLE)
+			if (m_VmaAllocator != nullptr)
 				vmaDestroyAllocator(m_VmaAllocator);
 
 			vkDestroyDevice(m_Device, nullptr);
@@ -208,7 +209,7 @@ namespace Slate
 		std::vector<VkPhysicalDevice> devices(deviceCount);
 		VK_CHECK(vkEnumeratePhysicalDevices(m_Instance, &deviceCount, devices.data()));
 
-		VkPhysicalDevice selectedDevice = nullptr;
+		VkPhysicalDevice selectedDevice = VK_NULL_HANDLE;
 		if (deviceCount)
 		{
 			selectedDevice = devices[0];
@@ -259,17 +260,20 @@ namespace Slate
 		{ .sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_VULKAN_1_3_FEATURES, .pNext = m_Config.ApiVersion == VulkanVersion::Version_1_4 ? &supportedFeatures14 : nullptr };
 		VkPhysicalDeviceVulkan12Features supportedFeatures12
 		{ .sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_VULKAN_1_2_FEATURES, .pNext = &supportedFeatures13 };
+		VkPhysicalDeviceVulkan11Features supportedFeatures11
+		{ .sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_VULKAN_1_1_FEATURES, .pNext = &supportedFeatures12 };
 		VkPhysicalDeviceFeatures2 supportedFeatures
-		{ .sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_FEATURES_2, .pNext = &supportedFeatures12 };
+		{ .sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_FEATURES_2, .pNext = &supportedFeatures11 };
 		vkGetPhysicalDeviceFeatures2(m_PhysicalDevice, &supportedFeatures);
 
 		if (!supportedFeatures13.synchronization2 ||
 			!supportedFeatures13.dynamicRendering ||
 			!supportedFeatures12.timelineSemaphore ||
+			!supportedFeatures11.shaderDrawParameters ||
 			(m_Config.ApiVersion == VulkanVersion::Version_1_4 &&
 				!supportedFeatures14.maintenance5))
 		{
-			std::println("Physical device doesn't meet feature requirements!");
+			std::println(stderr, "Physical device doesn't meet feature requirements!");
 			return;
 		}
 
@@ -292,10 +296,16 @@ namespace Slate
 			.pNext = &features13,
 			.timelineSemaphore = VK_TRUE
 		};
+		VkPhysicalDeviceVulkan11Features features11
+		{
+			.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_VULKAN_1_1_FEATURES,
+			.pNext = &features12,
+			.shaderDrawParameters = VK_TRUE,
+		};
 		VkPhysicalDeviceFeatures2 features
 		{
 			.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_FEATURES_2,
-			.pNext = &features12,
+			.pNext = &features11,
 		};
 
 		const float queuePriority = 1.0f;
@@ -584,14 +594,14 @@ namespace Slate
 				.pNext = &vertexShader.CreateInfo,
 				.stage = VK_SHADER_STAGE_VERTEX_BIT,
 				.module = VK_NULL_HANDLE,
-				.pName = "main"
+				.pName = "main" // Slang emits "main" by default
 			},
 			{
 				.sType = VK_STRUCTURE_TYPE_PIPELINE_SHADER_STAGE_CREATE_INFO,
 				.pNext = &fragmentShader.CreateInfo,
 				.stage = VK_SHADER_STAGE_FRAGMENT_BIT,
 				.module = VK_NULL_HANDLE,
-				.pName = "main"
+				.pName = "main" // Slang emits "main" by default
 			}
 		};
 
@@ -687,10 +697,10 @@ namespace Slate
 			.pColorBlendState = &blendInfo,
 			.pDynamicState = &dynamicStateInfo,
 			.layout = pipeline.PipelineLayout,
-			.renderPass = nullptr, // Dynamic Rendering is used
+			.renderPass = VK_NULL_HANDLE, // Dynamic Rendering is used
 		};
 
-		VK_CHECK(vkCreateGraphicsPipelines(m_Device, nullptr, 1, &GraphicsPipelineInfo, nullptr, &pipeline.Pipeline));
+		VK_CHECK(vkCreateGraphicsPipelines(m_Device, VK_NULL_HANDLE, 1, &GraphicsPipelineInfo, nullptr, &pipeline.Pipeline));
 
 		m_GraphicsPipelines.push_back(pipeline);
 
@@ -727,7 +737,7 @@ namespace Slate
 			.pNext = &shader.CreateInfo,
 			.stage = VK_SHADER_STAGE_COMPUTE_BIT,
 			.module = VK_NULL_HANDLE,
-			.pName = "main",
+			.pName = "main", // Slang emits "main" by default
 		};
 
 		const VkComputePipelineCreateInfo computePipelineInfo
@@ -737,7 +747,7 @@ namespace Slate
 			.layout = pipeline.PipelineLayout
 		};
 
-		VK_CHECK(vkCreateComputePipelines(m_Device, nullptr, 1, &computePipelineInfo, nullptr, &pipeline.Pipeline));
+		VK_CHECK(vkCreateComputePipelines(m_Device, VK_NULL_HANDLE, 1, &computePipelineInfo, nullptr, &pipeline.Pipeline));
 
 		m_ComputePipelines.push_back(pipeline);
 
@@ -787,7 +797,7 @@ namespace Slate
 			}
 		}
 
-		return { .format = VK_FORMAT_UNDEFINED };
+		return formats[0]; // a surface always reports at least one format
 	}
 
 	VkPresentModeKHR VulkanSwapChain::ChoosePresentMode() const
@@ -833,7 +843,7 @@ namespace Slate
 			.minImageCount = requestedImageCount,
 			.imageFormat = m_SurfaceFormat.format,
 			.imageColorSpace = m_SurfaceFormat.colorSpace,
-			.imageExtent = { .width = width, .height = height },
+			.imageExtent = { .width = m_Width, .height = m_Height },
 			.imageArrayLayers = 1,
 			.imageUsage = VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT,
 			.preTransform = surfaceCaps.currentTransform,
@@ -939,7 +949,7 @@ namespace Slate
 		for (FrameData& frame : m_FrameResources)
 		{
 			const VkSemaphoreCreateInfo semaphoreInfo { .sType = VK_STRUCTURE_TYPE_SEMAPHORE_CREATE_INFO };
-			VK_CHECK(vkCreateSemaphore(m_Device, &semaphoreInfo, nullptr, &frame.m_AcquireSemaphore));
+			VK_CHECK(vkCreateSemaphore(m_Device, &semaphoreInfo, nullptr, &frame.AcquireSemaphore));
 		}
 	}
 
@@ -952,16 +962,16 @@ namespace Slate
 				.sType = VK_STRUCTURE_TYPE_COMMAND_POOL_CREATE_INFO,
 				.queueFamilyIndex = m_DeviceQueues.GraphicsQueueFamilyIndex
 			};
-			VK_CHECK(vkCreateCommandPool(m_Device, &poolInfo, nullptr, &frame.m_CommandPool));
+			VK_CHECK(vkCreateCommandPool(m_Device, &poolInfo, nullptr, &frame.CommandPool));
 
 			const VkCommandBufferAllocateInfo allocateInfo
 			{
 				.sType = VK_STRUCTURE_TYPE_COMMAND_BUFFER_ALLOCATE_INFO,
-				.commandPool = frame.m_CommandPool,
+				.commandPool = frame.CommandPool,
 				.level = VK_COMMAND_BUFFER_LEVEL_PRIMARY,
 				.commandBufferCount = 1
 			};
-			VK_CHECK(vkAllocateCommandBuffers(m_Device, &allocateInfo, &frame.m_CommandBuffer));
+			VK_CHECK(vkAllocateCommandBuffers(m_Device, &allocateInfo, &frame.CommandBuffer));
 		}
 	}
 }

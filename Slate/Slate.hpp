@@ -3,6 +3,7 @@
 #include <memory>
 #include <string_view>
 #include <filesystem>
+#include <cstdint>
 
 struct SDL_Window;
 

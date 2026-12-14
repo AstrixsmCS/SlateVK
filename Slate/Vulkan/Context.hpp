@@ -18,7 +18,7 @@ namespace Slate
 {
 	class VulkanContext;
 
-	struct DeviceQueues
+	struct DeviceQueues final
 	{
 		uint32_t GraphicsQueueFamilyIndex { UINT32_MAX };
 
@@ -27,10 +27,10 @@ namespace Slate
 
 	struct FrameData final
 	{
-		VkCommandPool m_CommandPool { VK_NULL_HANDLE };
-		VkCommandBuffer m_CommandBuffer { VK_NULL_HANDLE };
+		VkCommandPool CommandPool { VK_NULL_HANDLE };
+		VkCommandBuffer CommandBuffer { VK_NULL_HANDLE };
 
-		VkSemaphore m_AcquireSemaphore { VK_NULL_HANDLE };
+		VkSemaphore AcquireSemaphore { VK_NULL_HANDLE };
 	};
 
 	class VulkanSwapChain final
