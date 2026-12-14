@@ -12,6 +12,7 @@
 #include <vector>
 #include <string_view>
 #include <filesystem>
+#include <array>
 
 namespace Slate
 {
@@ -24,14 +25,22 @@ namespace Slate
 		VkQueue GraphicsQueue { VK_NULL_HANDLE };
 	};
 
+	struct FrameData final
+	{
+		VkCommandPool m_CommandPool { VK_NULL_HANDLE };
+		VkCommandBuffer m_CommandBuffer { VK_NULL_HANDLE };
+
+		VkSemaphore m_AcquireSemaphore { VK_NULL_HANDLE };
+	};
+
 	class VulkanSwapChain final
 	{
 	public:
 		VulkanSwapChain(VulkanContext& context, uint32_t width, uint32_t height);
 		~VulkanSwapChain();
 
-		VkResult AcquireNextImage();
-		VkResult Present(VkSemaphore waitSemaphore);
+		VkResult AcquireNextImage(VkSemaphore acquireSemaphore);
+		VkResult Present();
 
 		VkImage GetCurrentImage() const { return m_Images[m_CurrentImageIndex]; };
 		VkImageView GetCurrentImageView() const { return m_ImageViews[m_CurrentImageIndex]; };
@@ -39,6 +48,8 @@ namespace Slate
 		const VkSurfaceFormatKHR& GetSurfaceFormat() const { return m_SurfaceFormat; };
 		uint32_t GetCurrentImageIndex() const { return m_CurrentImageIndex; };
 		uint32_t GetImageCount() const { return static_cast<uint32_t>(m_Images.size()); };
+
+		VkSemaphore GetPresentSemaphore() const { return m_PresentSemaphores[m_CurrentImageIndex]; }
 	private:
 		VkSurfaceFormatKHR ChooseSurfaceFormat() const;
 		VkPresentModeKHR ChoosePresentMode() const;
@@ -60,6 +71,7 @@ namespace Slate
 		std::vector<VkImageView> m_ImageViews;
 
 		std::vector<VkSemaphore> m_AcquireSemaphores;
+		std::vector<VkSemaphore> m_PresentSemaphores;
 	};
 
 	struct ShaderModule final
@@ -125,6 +137,9 @@ namespace Slate
 		void CreateInstance();
 		void CreateSurface();
 
+		void CreateCommandBuffers();
+		void CreateSyncResources();
+
 		ShaderModule CreateShaderModuleFromSPIRV(const void* spirv, size_t numBytes);
 	private:
 		SDL_Window* m_Window { nullptr };
@@ -149,6 +164,17 @@ namespace Slate
 
 		std::vector<ComputePipeline> m_ComputePipelines;
 		std::vector<GraphicsPipeline> m_GraphicsPipelines;
+
+		// Frame resources
+		static constexpr uint32_t MaxFramesInFlight = 3;
+
+		std::array<FrameData, MaxFramesInFlight> m_FrameResources{};
+		uint32_t m_FrameIndex { 0 };
+
+		// Synchronization
+		VkSemaphore m_TimelineSemaphore { VK_NULL_HANDLE };
+		uint64_t m_NextSignalValue { MaxFramesInFlight + 1 };
+
 
 		friend class VulkanSwapChain;
 	};

@@ -57,6 +57,18 @@ namespace Slate
 		{
 			vkDeviceWaitIdle(m_Device);
 
+			if (m_TimelineSemaphore != VK_NULL_HANDLE)
+				vkDestroySemaphore(m_Device, m_TimelineSemaphore, nullptr);
+
+			for (const FrameData& frame : m_FrameResources)
+			{
+				if (frame.m_AcquireSemaphore != VK_NULL_HANDLE)
+					vkDestroySemaphore(m_Device, frame.m_AcquireSemaphore, nullptr);
+
+				if (frame.m_CommandPool != VK_NULL_HANDLE)
+					vkDestroyCommandPool(m_Device, frame.m_CommandPool, nullptr); // Destroys buffers implicitly
+			}
+
 			m_SwapChain.reset();
 
 			for (const GraphicsPipeline& pipeline : m_GraphicsPipelines)
@@ -317,6 +329,9 @@ namespace Slate
 		{
 			std::println("Couldn't get the graphics queue!");
 		}
+
+		CreateSyncResources();
+		CreateCommandBuffers();
 	}
 
 	void VulkanContext::InitializeVMA()
@@ -856,8 +871,8 @@ namespace Slate
 			VK_CHECK(vkCreateImageView(m_Device, &imageViewInfo, nullptr, &m_ImageViews[i]));
 		}
 
-		m_AcquireSemaphores.resize(m_Images.size());
-		for (VkSemaphore &semaphore : m_AcquireSemaphores)
+		m_PresentSemaphores.resize(m_Images.size());
+		for (VkSemaphore &semaphore : m_PresentSemaphores)
 		{
 			VkSemaphoreCreateInfo semaphoreInfo { .sType = VK_STRUCTURE_TYPE_SEMAPHORE_CREATE_INFO };
 			VK_CHECK(vkCreateSemaphore(m_Device, &semaphoreInfo, nullptr, &semaphore));
@@ -868,7 +883,7 @@ namespace Slate
 
 	VulkanSwapChain::~VulkanSwapChain()
 	{
-		for (VkSemaphore semaphore : m_AcquireSemaphores)
+		for (VkSemaphore semaphore : m_PresentSemaphores)
 		{
 			if (semaphore != VK_NULL_HANDLE)
 				vkDestroySemaphore(m_Device, semaphore, nullptr);
@@ -886,13 +901,67 @@ namespace Slate
 		std::println("Swapchain destroyed!");
 	}
 
-	VkResult VulkanSwapChain::AcquireNextImage()
+	VkResult VulkanSwapChain::AcquireNextImage(VkSemaphore acquireSemaphore)
 	{
-		return VK_ERROR_INITIALIZATION_FAILED; // To prevent use until implemented
+		return vkAcquireNextImageKHR(m_Device, m_SwapChain, UINT64_MAX, acquireSemaphore, VK_NULL_HANDLE, &m_CurrentImageIndex);
 	}
 
-	VkResult VulkanSwapChain::Present(VkSemaphore waitSemaphore)
+	VkResult VulkanSwapChain::Present()
 	{
-		return VK_ERROR_INITIALIZATION_FAILED; // To prevent use until implemented
+		const VkPresentInfoKHR presentInfo
+		{
+			.sType = VK_STRUCTURE_TYPE_PRESENT_INFO_KHR,
+			.waitSemaphoreCount = 1,
+			.pWaitSemaphores = &m_PresentSemaphores[m_CurrentImageIndex], // render work completed semaphore
+			.swapchainCount = 1,
+			.pSwapchains = &m_SwapChain,
+			.pImageIndices = &m_CurrentImageIndex
+		};
+
+		return vkQueuePresentKHR(m_GraphicsQueue, &presentInfo);
+	}
+
+	void VulkanContext::CreateSyncResources()
+	{
+		const VkSemaphoreTypeCreateInfo semaphoreTypeInfo
+		{
+			.sType = VK_STRUCTURE_TYPE_SEMAPHORE_TYPE_CREATE_INFO,
+			.semaphoreType = VK_SEMAPHORE_TYPE_TIMELINE,
+			.initialValue = MaxFramesInFlight,
+		};
+		const VkSemaphoreCreateInfo semaphoreInfo
+		{
+			.sType = VK_STRUCTURE_TYPE_SEMAPHORE_CREATE_INFO,
+			.pNext = &semaphoreTypeInfo
+		};
+		VK_CHECK(vkCreateSemaphore(m_Device, &semaphoreInfo, nullptr, &m_TimelineSemaphore));
+
+		for (FrameData& frame : m_FrameResources)
+		{
+			const VkSemaphoreCreateInfo semaphoreInfo { .sType = VK_STRUCTURE_TYPE_SEMAPHORE_CREATE_INFO };
+			VK_CHECK(vkCreateSemaphore(m_Device, &semaphoreInfo, nullptr, &frame.m_AcquireSemaphore));
+		}
+	}
+
+	void VulkanContext::CreateCommandBuffers()
+	{
+		for (FrameData& frame : m_FrameResources)
+		{
+			const VkCommandPoolCreateInfo poolInfo
+			{
+				.sType = VK_STRUCTURE_TYPE_COMMAND_POOL_CREATE_INFO,
+				.queueFamilyIndex = m_DeviceQueues.GraphicsQueueFamilyIndex
+			};
+			VK_CHECK(vkCreateCommandPool(m_Device, &poolInfo, nullptr, &frame.m_CommandPool));
+
+			const VkCommandBufferAllocateInfo allocateInfo
+			{
+				.sType = VK_STRUCTURE_TYPE_COMMAND_BUFFER_ALLOCATE_INFO,
+				.commandPool = frame.m_CommandPool,
+				.level = VK_COMMAND_BUFFER_LEVEL_PRIMARY,
+				.commandBufferCount = 1
+			};
+			VK_CHECK(vkAllocateCommandBuffers(m_Device, &allocateInfo, &frame.m_CommandBuffer));
+		}
 	}
 }
