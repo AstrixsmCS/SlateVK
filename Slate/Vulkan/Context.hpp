@@ -70,7 +70,6 @@ namespace Slate
 		std::vector<VkImage> m_Images;
 		std::vector<VkImageView> m_ImageViews;
 
-		std::vector<VkSemaphore> m_AcquireSemaphores;
 		std::vector<VkSemaphore> m_PresentSemaphores;
 	};
 
